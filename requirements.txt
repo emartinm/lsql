@@ -32,7 +32,7 @@ pytz==2026.6
 PyYAML==6.0.3
 rich==15.0.0
 ruff==0.17.6
-sentry-sdk==2.75.0
+sentry-sdk==3.0.1
 soupsieve==4.1.2
 sqlglot==30.33.0
 sqlparse==0.6.1
