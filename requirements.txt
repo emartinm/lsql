@@ -10,7 +10,7 @@ Django==6.1.4
 django-axes==9.1.0
 django-model-utils==5.0.0
 gunicorn==27.0.1
-lazy-object-proxy==1.13.0
+lazy-object-proxy==1.13.1
 lml==0.2.0
 logzero==1.7.0
 lxml==6.2.1
@@ -20,9 +20,9 @@ mdurl==0.1.2
 multiset==3.2.0
 oracledb==26.2.0
 packaging==26.4
-psycopg==3.3.9
-psycopg-binary==3.3.9
-psycopg-pool==3.3.3
+psycopg==3.3.10
+psycopg-binary==3.3.10
+psycopg-pool==3.3.4
 pycparser==3.12
 pyexcel-ezodf==0.3.4
 pyexcel-io==0.6.8
@@ -31,10 +31,10 @@ Pygments==2.21.0
 pytz==2026.6
 PyYAML==6.0.4
 rich==15.0.0
-ruff==0.17.6
-sentry-sdk==3.0.2
+ruff==0.17.7
+sentry-sdk==3.1.0
 soupsieve==4.1.4
-sqlglot==30.38.0
+sqlglot==30.40.0
 sqlparse==0.6.1
 stevedore==5.10.0
 typing_extensions==4.16.0
