@@ -1,4 +1,4 @@
-asgiref==3.13.0
+asgiref==3.14.0
 bandit==1.9.4
 beautifulsoup4==4.15.0
 certifi==2026.11.20
@@ -15,7 +15,7 @@ lml==0.2.0
 logzero==1.7.0
 lxml==6.2.1
 Markdown==3.11.4
-markdown-it-py==4.3.0
+markdown-it-py==4.4.0
 mdurl==0.1.2
 multiset==3.2.0
 oracledb==26.2.0
@@ -29,13 +29,13 @@ pyexcel-io==0.6.8
 pyexcel-ods3==0.6.1
 Pygments==2.21.0
 pytz==2026.6
-PyYAML==6.0.4
+PyYAML==6.0.5
 rich==15.0.0
-ruff==0.17.7
+ruff==0.17.8
 sentry-sdk==3.1.0
-soupsieve==4.1.4
-sqlglot==30.40.0
+soupsieve==4.1.5
+sqlglot==30.41.0
 sqlparse==0.6.1
 stevedore==5.10.0
 typing_extensions==4.16.0
-urllib3==2.8.0
+urllib3==2.8.1
