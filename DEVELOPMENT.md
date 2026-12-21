@@ -78,8 +78,10 @@ Oracle tarda uno o dos minutos en arrancar: espera a que `docker logs lsql-oracl
 `DATABASE IS READY TO USE!`. También sirve la imagen `gvenzl/oracle-free:slim-faststart`, con
 `ORACLE_SERVICE_NAME=FREEPDB1` (su base de datos *pluggable*: en la raíz de Oracle Free no se pueden
 crear los usuarios de los envíos). Los contenedores no guardan datos (`--rm` sin volúmenes): para conservar la
-base de datos de PostgreSQL entre sesiones, añade un volumen
-(`-v $PWD/postgres:/var/lib/postgresql`; `postgres/` está en `.gitignore`).
+base de datos de PostgreSQL entre sesiones, añade un volumen de Docker con nombre
+(`-v lsql-pg:/var/lib/postgresql`, como hace `config.sh`). No uses una carpeta del repositorio: el
+contenedor la crea como root/uid 999 con permisos 700 y luego ni tu usuario ni las copias de
+seguridad pueden leerla. Para borrar los datos: `docker volume rm lsql-pg`.
 
 ## Lanzar el servidor en local
 
