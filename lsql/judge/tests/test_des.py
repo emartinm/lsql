@@ -9,6 +9,7 @@ from django.test import TestCase
 
 from judge.des_driver import (
     DesExecutor,
+    discard_errors,
     filter_unrecognized_start_of_input,
     parse_tapi_cmd,
     parse_tapi_commands,
@@ -429,3 +430,12 @@ WHERE (SELECT AVG(e.grade)
             self.assertFalse(DesExecutor.is_safe_for_des(sql))
         for sql in safe:
             self.assertTrue(DesExecutor.is_safe_for_des(sql))
+
+    def test_discard_errors(self):
+        """Errors are removed with the INFO messages of the same statement, but warnings are kept"""
+        error = (DesMessageType.ERROR, "Unknown table or view 'TEST'.", None)
+        warning = (DesMessageType.WARNING, "Some warning", None)
+        info = (DesMessageType.INFO, "Some info", None)
+        msgs = [("A", [error, info]), ("B", [error, warning, info]), ("C", [warning, info]), ("D", [])]
+        expected = [("A", []), ("B", [warning]), ("C", [warning, info]), ("D", [])]
+        self.assertEqual(discard_errors(msgs), expected)

@@ -19,7 +19,7 @@ from django.db.models import JSONField, Min
 from django.utils import timezone, translation
 from model_utils.managers import InheritanceManager
 
-from .des_driver import DesExecutor
+from .des_driver import DesExecutor, discard_errors
 from .exceptions import DESException, ZipFileParsingException
 from .feedback import (
     compare_db_results,
@@ -424,8 +424,8 @@ class SelectProblem(Problem):
             des_messages.append(des.get_des_messages_select(self.create_sql, insert, self.solution))
         return des_messages
 
-    def get_des_messages_solution(self, code):
-        """Return a flat list of DES messages obtained for the user code"""
+    def get_des_messages_solution(self, code, ignore_errors=False):
+        """Return a flat list of DES messages obtained for the user code. If ignore_errors, discards DES errors"""
         des = DesExecutor.get()
         # Checks DES only with the first DB
         try:
@@ -433,6 +433,8 @@ class SelectProblem(Problem):
         except DESException as excp:
             send_des_error_email(excp, self.pk, "SELECT", str(self.create_sql), code)
             return []
+        if ignore_errors:
+            des_messages = discard_errors(des_messages)
         messages = [(msg_type, msg, snippet) for _, msgs in des_messages for msg_type, msg, snippet in msgs if msgs]
         return messages
 
@@ -506,8 +508,8 @@ class DMLProblem(Problem):
             des_messages.append(des.get_des_messages_dml(self.create_sql, insert, self.solution))
         return des_messages
 
-    def get_des_messages_solution(self, code):
-        """Return a flat list of DES messages obtained for the user code"""
+    def get_des_messages_solution(self, code, ignore_errors=False):
+        """Return a flat list of DES messages obtained for the user code. If ignore_errors, discards DES errors"""
         des = DesExecutor.get()
         # Checks DES only with the first DB
         try:
@@ -516,6 +518,8 @@ class DMLProblem(Problem):
         except DESException as excp:
             send_des_error_email(excp, self.pk, "DML", str(self.create_sql), code)
             return []
+        if ignore_errors:
+            des_messages = discard_errors(des_messages)
         # Uses the whole statement as snippet because:
         # A) DES doesn't seem to provide detailed snippets for DML errors
         # B) DML problems can have several statements, so messages without context are difficult to understand

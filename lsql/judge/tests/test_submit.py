@@ -345,3 +345,37 @@ class SubmitTest(TestCase):
         # Once the other session releases the lock, a normal submission succeeds again
         response = client.post(submit_url, {"code": select_problem.solution}, follow=True)
         self.assertEqual(response.json()["verdict"], VerdictCode.AC)
+
+    def test_des_errors_only_if_oracle_fails(self):
+        """DES errors are not shown if Oracle accepts the code (AC, WA), but they are shown if it fails (RE).
+        DES is case-sensitive, so it does not find the table TEST"""
+        client = Client()
+        collection = create_collection("Colleccion de prueba XYZ")
+        select_url = reverse("judge:submit", args=[create_select_problem(collection, "Select").pk])
+        dml_url = reverse("judge:submit", args=[create_dml_problem(collection, "DML").pk])
+        create_user("5555", "pepe")
+        client.login(username="pepe", password="5555")  # nosec B106
+
+        for url, code, verdict in [
+            (select_url, "SELECT N FROM TEST", VerdictCode.AC),
+            (select_url, "SELECT N FROM TEST WHERE N = 0", VerdictCode.WA),
+            (dml_url, "INSERT INTO TEST VALUES (3); INSERT INTO TEST VALUES (4)", VerdictCode.WA),
+        ]:
+            data = client.post(url, {"code": code}, follow=True).json()
+            self.assertEqual(data["verdict"], verdict)
+            self.assertEqual(data["des"], "")
+
+        # Warnings are shown even if Oracle accepts the code
+        data = client.post(select_url, {"code": "SELECT n FROM test GROUP BY n"}, follow=True).json()
+        self.assertEqual(data["verdict"], VerdictCode.AC)
+        self.assertIn("GROUP BY can be replaced by DISTINCT", data["des"])
+
+        # Errors are shown if Oracle rejects the code
+        data = client.post(select_url, {"code": "SELECT nope FROM test"}, follow=True).json()
+        self.assertEqual(data["verdict"], VerdictCode.RE)
+        self.assertIn("Unknown column", data["des"])
+
+        # Syntax errors include the position where DES has found them
+        data = client.post(select_url, {"code": "SELECT n FROM test WHERE n == 1"}, follow=True).json()
+        self.assertEqual(data["verdict"], VerdictCode.RE)
+        self.assertIn("^^^", data["des"])

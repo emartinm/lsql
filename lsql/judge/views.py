@@ -399,10 +399,12 @@ def download(_, problem_id):
     return response
 
 
-def extend_dictionary_with_des(data, problem, code):
-    """Extend the data that answers a submission with DES feedback (if needed)"""
+def extend_dictionary_with_des(data, problem, code, ignore_errors=False):
+    """Extend the data that answers a submission with DES feedback (if needed). Use ignore_errors when Oracle
+    has accepted the code, as DES errors would only show that DES does not support it
+    """
     if problem.problem_type() in [ProblemType.SELECT, ProblemType.DML]:
-        messages_raw = problem.get_des_messages_solution(code)
+        messages_raw = problem.get_des_messages_solution(code, ignore_errors)
         # Extends the snippet to mark the position of the error and also extract line and column
         messages = []
         for error_code, msg, snippet in messages_raw:
@@ -459,7 +461,7 @@ def submit(request, problem_id):
                 data["verdict"], data["feedback"] = problem.judge(code, OracleExecutor.get())
                 data["title"] = data["verdict"].label
                 data["message"] = data["verdict"].message()
-                extend_dictionary_with_des(data, problem, code)  # Check DES if needed
+                extend_dictionary_with_des(data, problem, code, ignore_errors=True)  # Check DES if needed
             except ExecutorException as excp:
                 # Exceptions when judging: RE, TLE, VE or IE
                 if excp.error_code == OracleStatusCode.EXECUTE_USER_CODE:
@@ -480,7 +482,7 @@ def submit(request, problem_id):
                     data["verdict"] = VerdictCode.TLE
                     data["title"] = VerdictCode.TLE.label
                     data["message"] = VerdictCode.TLE.message()
-                    extend_dictionary_with_des(data, problem, code)  # Check DES if needed
+                    extend_dictionary_with_des(data, problem, code, ignore_errors=True)  # Check DES if needed
                 elif excp.error_code == OracleStatusCode.NUMBER_STATEMENTS:
                     data["verdict"] = VerdictCode.VE
                     data["title"] = VerdictCode.VE.label
