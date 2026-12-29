@@ -149,6 +149,10 @@ PR. En el resto de PR y en `master` comprueba que los ficheros coinciden con `ed
 ha olvidado regenerarlos. Los tests no comprueban el aspecto: antes de fusionar un cambio de versión
 conviene mirar la web.
 
+En producción, `collectstatic` añade al nombre de cada fichero estático un código que depende de su
+contenido (`ManifestStaticFilesStorage`), para que los navegadores no usen copias antiguas. Por eso
+las plantillas deben enlazarlos siempre con `{% static %}`.
+
 # Trabajar con *forks* y ramas
 Para evitar que los *pull request* acaben con muchos *commits* según avanza el tiempo
 y para tener el histórico de *git* lo más limpio posible, los cambios se realizarán

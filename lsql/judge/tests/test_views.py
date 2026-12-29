@@ -6,12 +6,14 @@ Unit tests for the feedback module by simulation connections
 
 import os
 import re
+import tempfile
 from datetime import datetime
 from http import HTTPStatus
 from pathlib import Path
 
 from django.conf import settings
 from django.contrib.staticfiles import finders
+from django.core.management import call_command
 from django.test import Client, TestCase
 from django.urls import reverse
 
@@ -1009,6 +1011,21 @@ class StaticFilesTest(TestCase):
             for resource in resources:
                 self.assertTrue(resource.startswith(settings.STATIC_URL), resource)
                 self.assertIsNotNone(finders.find(resource.removeprefix(settings.STATIC_URL)), resource)
+
+    def test_hashed_names(self):
+        """The storage used in deployment: collectstatic finds every file referenced by the CSS, and pages use the
+        names with the hash of the contents"""
+        storages = {
+            **settings.STORAGES,
+            "staticfiles": {"BACKEND": "django.contrib.staticfiles.storage.ManifestStaticFilesStorage"},
+        }
+        with tempfile.TemporaryDirectory() as root, self.settings(STATIC_ROOT=root, STORAGES=storages):
+            call_command("collectstatic", interactive=False, verbosity=0)
+            for url in self.urls:
+                html = self.client.get(url).content.decode()
+                self.assertRegex(html, r"judge/css/style\.[0-9a-f]{12}\.css")
+                for resource in re.findall(rf'"{settings.STATIC_URL}([^"]+)"', html):
+                    self.assertTrue((Path(root) / resource).is_file(), resource)
 
     def test_flags(self):
         """There is a flag for every language"""
