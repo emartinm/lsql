@@ -1,6 +1,6 @@
 name: Editor bundle
 
-# Rebuilds the third-party JS (editor and Chart.js) with
+# Rebuilds the third-party JS and CSS (editor, Chart.js, Bootstrap, icons and flags) with
 # editor/build.sh and compares them with the committed files. In Dependabot PRs the rebuilt files
 # are committed to the PR branch, so merging the PR is enough; in any other case outdated files
 # fail the check. "git add" is needed to take into account new files.
@@ -8,10 +8,10 @@ name: Editor bundle
 on:
   push:
     branches: [ "master" ]
-    paths: [ "editor/**", "lsql/judge/static/judge/js/*.min.js" ]
+    paths: [ "editor/**", "lsql/judge/static/judge/js/*.min.js", "lsql/judge/static/judge/vendor/**" ]
   pull_request:
     branches: [ "master" ]
-    paths: [ "editor/**", "lsql/judge/static/judge/js/*.min.js" ]
+    paths: [ "editor/**", "lsql/judge/static/judge/js/*.min.js", "lsql/judge/static/judge/vendor/**" ]
 
 jobs:
   bundle:

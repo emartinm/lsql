@@ -128,13 +128,15 @@ La integración continua (`.github/workflows/`) ejecuta lo mismo en cada *push* 
 cobertura a Codecov, `tests_ci.sh`), bandit y CodeQL. Dependabot propone cada semana las
 actualizaciones de `requirements.txt`, de las acciones y del editor.
 
-## Editor y otras bibliotecas de JS
+## Editor y otras bibliotecas de JS y CSS
 
-Estos ficheros de `lsql/judge/static/judge/` están en el repositorio, generados a partir de
+La aplicación no carga nada de CDN externas. Estos ficheros de `lsql/judge/static/judge/` están en el repositorio, generados a partir de
 `editor/`:
 
 - `js/sql-editor.min.js`: el editor (CodeMirror 6).
 - `js/charts.min.js`: Chart.js y su complemento de zoom, para las estadísticas.
+- `vendor/`: Bootstrap y Bootstrap Icons sin modificar, y las banderas de flag-icons. Al añadir un
+  idioma a `LANGUAGES` hay que añadir su bandera a `editor/flags.css`.
 
 Para actualizarlos (por ejemplo, tras cambiar versiones en `editor/package.json`):
 

@@ -8,7 +8,10 @@ import os
 import re
 from datetime import datetime
 from http import HTTPStatus
+from pathlib import Path
 
+from django.conf import settings
+from django.contrib.staticfiles import finders
 from django.test import Client, TestCase
 from django.urls import reverse
 
@@ -33,6 +36,7 @@ from judge.tests.test_common import (
     create_superuser,
     create_user,
 )
+from judge.templatetags.languages_to_flags import language_to_flag
 from judge.types import VerdictCode
 from judge.views import first_day_of_course
 
@@ -978,3 +982,36 @@ class ViewsTest(TestCase):
         create_submission(problem, user, VerdictCode.WA, "SELECT '</script>'")
         create_submission(problem, user, VerdictCode.VE, "")  # Not valid: its code is not stored
         self.assertContains(client.get(url), initial_code("\"SELECT '\\u003C/script\\u003E'\""), html=False)
+
+
+class StaticFilesTest(TestCase):
+    """Tests for the scripts and styles of the pages"""
+
+    def setUp(self):
+        """Pages with all the scripts and styles, as seen by a teacher"""
+        user = create_superuser("0000", username="staff")
+        self.client.force_login(user)
+        problem = create_select_problem(create_collection())
+        submission = create_submission(problem, user, VerdictCode.AC)
+        self.urls = [
+            reverse("judge:help"),
+            reverse("judge:problem", args=[problem.pk]),
+            reverse("judge:submission", args=[submission.pk]),
+            reverse("judge:statistics_submissions"),
+        ]
+
+    def test_no_external_resources(self):
+        """Scripts, styles and images are static files of the application"""
+        for url in self.urls:
+            html = self.client.get(url).content.decode()
+            resources = re.findall(r'<(?:script|link|img)\b[^>]*?\b(?:src|href)="([^"]+)"', html)
+            self.assertGreater(len(resources), 5)
+            for resource in resources:
+                self.assertTrue(resource.startswith(settings.STATIC_URL), resource)
+                self.assertIsNotNone(finders.find(resource.removeprefix(settings.STATIC_URL)), resource)
+
+    def test_flags(self):
+        """There is a flag for every language"""
+        css = Path(finders.find("judge/vendor/flags.min.css")).read_text(encoding="utf-8")
+        for code, _ in settings.LANGUAGES:
+            self.assertIn("." + language_to_flag(code).split()[1] + "{", css)
