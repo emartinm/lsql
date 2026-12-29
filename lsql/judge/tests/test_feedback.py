@@ -371,3 +371,18 @@ class FeedbackTest(TestCase):
             "La inserción que has propuesto no permite detectar el comportamiento erróneo de la sentencia.",
             compare_discriminant_db(ac_o, ac_e, False)[1],
         )
+
+    def test_feedback_keeps_spaces(self):
+        """Spaces in SQL values are kept in the HTML and shown as they are (class keep-spaces)"""
+        header = [["NOMBRE", "<class 'cx_Oracle.STRING'>"]]
+        expected = {"header": header, "rows": [["a b"]]}
+        obtained = {"header": header, "rows": [["  a   b "]]}
+        verdict, feedback = compare_select_results(expected, obtained, order=False)
+        self.assertEqual(verdict, VerdictCode.WA)
+        self.assertIn("keep-spaces", feedback)
+        self.assertIn("<td>  a   b </td>", feedback)
+
+        verdict, feedback = compare_function_results({"f(1)": ("a b", "STRING")}, {"f(1)": (" a  b ", "STRING")})
+        self.assertEqual(verdict, VerdictCode.WA)
+        self.assertIn('<code class="keep-spaces">a b</code>', feedback)
+        self.assertIn('<code class="keep-spaces"> a  b </code>', feedback)

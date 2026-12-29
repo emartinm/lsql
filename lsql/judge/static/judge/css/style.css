@@ -145,3 +145,10 @@ span.hidden {
 td.null {
     font-style: italic;
 }
+
+/* Shows consecutive, leading and trailing spaces of SQL values instead of collapsing them */
+code.keep-spaces,
+table.keep-spaces th,
+table.keep-spaces td {
+    white-space: break-spaces;
+}
