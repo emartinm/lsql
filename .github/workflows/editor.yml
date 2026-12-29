@@ -1,16 +1,17 @@
 name: Editor bundle
 
-# Rebuilds sql-editor.min.js with editor/build.sh and compares it with the committed one.
-# In Dependabot PRs the rebuilt bundle is committed to the PR branch, so merging the PR is
-# enough; in any other case an outdated bundle fails the check.
+# Rebuilds the third-party JS (editor and Chart.js) with
+# editor/build.sh and compares them with the committed files. In Dependabot PRs the rebuilt files
+# are committed to the PR branch, so merging the PR is enough; in any other case outdated files
+# fail the check. "git add" is needed to take into account new files.
 
 on:
   push:
     branches: [ "master" ]
-    paths: [ "editor/**", "lsql/judge/static/judge/js/sql-editor.min.js" ]
+    paths: [ "editor/**", "lsql/judge/static/judge/js/*.min.js" ]
   pull_request:
     branches: [ "master" ]
-    paths: [ "editor/**", "lsql/judge/static/judge/js/sql-editor.min.js" ]
+    paths: [ "editor/**", "lsql/judge/static/judge/js/*.min.js" ]
 
 jobs:
   bundle:
@@ -22,24 +23,26 @@ jobs:
       with:
         ref: ${{ github.head_ref || github.ref }}
 
-    - name: Build the editor
+    - name: Build the files
       run: sh editor/build.sh
 
     - name: Commit the bundle (Dependabot PRs)
       if: github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]'
       run: |
-        if git diff --quiet; then
-          echo "The bundle is already up to date"
+        git add -A
+        if git diff --cached --quiet; then
+          echo "The files are already up to date"
           exit 0
         fi
         git config user.name "github-actions[bot]"
         git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-        git commit -am "Rebuild the editor bundle"
+        git commit -m "Rebuild the static files"
         git push
 
-    - name: Check that the bundle is up to date
+    - name: Check that the files are up to date
       run: |
-        git diff --stat --exit-code || {
-          echo "::error::sql-editor.min.js does not match editor/: run editor/build.sh and commit it"
+        git add -A
+        git diff --cached --stat --exit-code || {
+          echo "::error::The static files do not match editor/: run editor/build.sh and commit them"
           exit 1
         }

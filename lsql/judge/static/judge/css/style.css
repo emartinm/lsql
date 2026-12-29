@@ -168,3 +168,9 @@ table.keep-spaces td {
 .editor .cm-editor.cm-focused {
     outline: 2px solid #86b7fe;
 }
+
+/* Chart.js takes the size of the container */
+.chart-container {
+    position: relative;
+    height: 350px;
+}

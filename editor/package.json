@@ -1,6 +1,6 @@
 {
   "private": true,
-  "description": "CodeMirror 6 editor for SQL bundled into lsql/judge/static/judge/js/sql-editor.min.js",
+  "description": "Third-party JS served by the application, built with build.sh into lsql/judge/static/judge",
   "dependencies": {
     "@codemirror/commands": "6.11.2",
     "@codemirror/lang-sql": "6.10.0",
@@ -8,7 +8,10 @@
     "@codemirror/lint": "6.9.8",
     "@codemirror/state": "6.7.6",
     "@codemirror/view": "6.44.5",
+    "chart.js": "4.6.4",
+    "chartjs-plugin-zoom": "3.0.2",
     "codemirror": "6.0.2",
-    "esbuild": "0.28.2"
+    "esbuild": "0.28.2",
+    "hammerjs": "2.0.10"
   }
 }

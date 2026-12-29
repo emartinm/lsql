@@ -63,7 +63,7 @@ lsql/judge/             la aplicación
   management/commands/create_users.py   alta de estudiantes desde el CSV de la UCM
   views.py, admin.py    vistas y administración
   tests/                pruebas (con PostgreSQL, Oracle y DES reales)
-editor/                 fuente del editor CodeMirror 6 y script para generarlo
+editor/                 fuentes del editor CodeMirror 6 y de otras bibliotecas de JS, y script para generarlas
 deploy/                 scripts y plantillas de despliegue (ver DEPLOYMENT.md)
 ```
 

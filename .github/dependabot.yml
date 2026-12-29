@@ -17,7 +17,7 @@ updates:
           - "minor"
           - "patch"
 
-  # The Editor bundle workflow adds the rebuilt sql-editor.min.js to the PR
+  # Editor and other JS libraries. The Editor bundle workflow adds the rebuilt static files to the PR
   - package-ecosystem: "npm"
     directory: "/editor"
     schedule:

@@ -128,19 +128,24 @@ La integración continua (`.github/workflows/`) ejecuta lo mismo en cada *push* 
 cobertura a Codecov, `tests_ci.sh`), bandit y CodeQL. Dependabot propone cada semana las
 actualizaciones de `requirements.txt`, de las acciones y del editor.
 
-## Editor
+## Editor y otras bibliotecas de JS
 
-El editor (CodeMirror 6) está precompilado en `lsql/judge/static/judge/js/sql-editor.min.js`,
-generado a partir de `editor/`. Para actualizarlo (por ejemplo, tras cambiar versiones en
-`editor/package.json`):
+Estos ficheros de `lsql/judge/static/judge/` están en el repositorio, generados a partir de
+`editor/`:
+
+- `js/sql-editor.min.js`: el editor (CodeMirror 6).
+- `js/charts.min.js`: Chart.js y su complemento de zoom, para las estadísticas.
+
+Para actualizarlos (por ejemplo, tras cambiar versiones en `editor/package.json`):
 
 ```sh
 editor/build.sh      # usa la imagen oficial de Node en Docker; no hace falta instalar Node
 ```
 
-En los PR de Dependabot no hace falta: la acción `Editor bundle` lo regenera y lo añade al propio
-PR. En el resto de PR y en `master` comprueba que el fichero coincide con `editor/` y falla si se
-ha olvidado regenerarlo.
+En los PR de Dependabot no hace falta: la acción `Editor bundle` los regenera y los añade al propio
+PR. En el resto de PR y en `master` comprueba que los ficheros coinciden con `editor/` y falla si se
+ha olvidado regenerarlos. Los tests no comprueban el aspecto: antes de fusionar un cambio de versión
+conviene mirar la web.
 
 # Trabajar con *forks* y ramas
 Para evitar que los *pull request* acaben con muchos *commits* según avanza el tiempo

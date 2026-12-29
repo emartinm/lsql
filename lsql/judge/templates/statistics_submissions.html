@@ -60,61 +60,74 @@
 
 <p>
 <h1>{% translate 'Cantidad de envíos por día' %}</h1>
-<script src="https://cdn.jsdelivr.net/npm/apexcharts@3.26.1/dist/apexcharts.min.js"
-        integrity="sha256-L/wKrFoAMCGZhJntzxj0jCUITCWMdFzBtTGCUIvsilA=" crossorigin="anonymous"></script>
-<div id="chartAllSubmissions"></div>
+<script src="{% static 'judge/js/charts.min.js' %}"></script>
+<div class="d-flex justify-content-between align-items-center mb-2">
+    <small class="text-body-secondary">{% translate "Arrastra para ampliar un intervalo, Ctrl + rueda para acercar o alejar y Mayús + arrastrar para desplazarte." %}</small>
+    <button type="button" id="reset-zoom" class="btn btn-sm btn-outline-secondary" disabled><i class="bi bi-zoom-out"></i> {% translate "Ver todo" %}</button>
+</div>
+<div class="chart-container"><canvas id="chart-per-day"></canvas></div>
 {{ submissions_per_day|json_script:"submissions-per-day" }}
 {% get_current_language as LANGUAGE_CODE %}
 <script>
-const submissions_per_day = JSON.parse(document.getElementById('submissions-per-day').textContent);
-const verdict_colors = {
-    AC: '#00E396', WA: '#FF0000', RE: '#FF8000', TLE: '#775DD0', VE: '#008FFB', IE: '#546E7A'
-};
+    const perDay = JSON.parse(document.getElementById("submissions-per-day").textContent);
+    const verdictColors = {
+        AC: "#00E396", WA: "#FF0000", RE: "#FF8000", TLE: "#775DD0", VE: "#008FFB", IE: "#546E7A",
+    };
 
-// Tooltip of a bar: day, total number of submissions and number of submissions per verdict
-function day_tooltip({ dataPointIndex }) {
-    const counts = submissions_per_day.map((verdict) => verdict.data[dataPointIndex][1]);
-    const total = counts.reduce((sum, count) => sum + count, 0);
-    const day = new Date(submissions_per_day[0].data[dataPointIndex][0]).toLocaleDateString(
-        '{{ LANGUAGE_CODE }}', { dateStyle: 'medium', timeZone: 'UTC' });
-    const rows = submissions_per_day.map((verdict, i) =>
-        `<div><span style="color: ${verdict_colors[verdict.name]}">&#9632;</span> ${verdict.name}: <b>${counts[i]}</b></div>`);
-    return `<div class="apexcharts-tooltip-title">${day} - {% translate 'Total' %}: <b>${total}</b></div>
-            <div class="px-2 pb-1">${rows.join('')}</div>`;
-}
+    const days = perDay[0].data.map(([timestamp]) => timestamp);
+    const formatDay = (timestamp, options) =>
+        new Date(timestamp).toLocaleDateString("{{ LANGUAGE_CODE }}", {timeZone: "UTC", ...options});
 
-var options = {
-    series: submissions_per_day,
-    colors: submissions_per_day.map((verdict) => verdict_colors[verdict.name]),
-    chart: {
-        id: 'all_subs',
-        type: 'bar',
-        stacked: true,
-        height: 350,
-    },
-    plotOptions: {
-        bar: { columnWidth: '90%' }
-    },
-    title: {
-        text: '{% translate 'Total de envíos por día' %}',
-        align: 'left'
-    },
-    dataLabels: {
-        enabled: false
-    },
-    xaxis: {
-        type: 'datetime',
-    },
-    tooltip: {
-        // Shared tooltips (the whole column) show the data of other days in bar charts with dates
-        shared: false,
-        intersect: true,
-        custom: day_tooltip
-    },
-};
+    // Title of the tooltip of a day: date and total number of submissions
+    function tooltipTitle(items) {
+        const total = items.reduce((sum, item) => sum + item.raw, 0);
+        return `${formatDay(days[items[0].dataIndex], {dateStyle: "medium"})} - {% translate "Total" %}: ${total}`;
+    }
 
-var chart = new ApexCharts(document.querySelector("#chartAllSubmissions"), options);
-chart.render();
+    const resetButton = document.getElementById("reset-zoom");
+    const updateReset = ({chart}) => { resetButton.disabled = !chart.isZoomedOrPanned(); };
+
+    const chart = new Charts.Chart(document.getElementById("chart-per-day"), {
+        type: "bar",
+        data: {
+            labels: days.map((day) => formatDay(day, {day: "numeric", month: "short"})),
+            datasets: perDay.map(({name, data}) => ({
+                label: name,
+                data: data.map(([, count]) => count),
+                backgroundColor: verdictColors[name],
+                categoryPercentage: 0.9,
+                barPercentage: 1,
+            })),
+        },
+        options: {
+            maintainAspectRatio: false,
+            interaction: {mode: "index", intersect: false},
+            scales: {
+                x: {stacked: true, grid: {display: false}},
+                y: {stacked: true, ticks: {precision: 0}},
+            },
+            plugins: {
+                legend: {position: "bottom"},
+                tooltip: {callbacks: {title: tooltipTitle}},
+                zoom: {
+                    limits: {x: {minRange: 3}},
+                    pan: {enabled: true, mode: "x", modifierKey: "shift", onPan: updateReset},
+                    // The wheel alone scrolls the page
+                    zoom: {
+                        mode: "x",
+                        drag: {enabled: true},
+                        wheel: {enabled: true, modifierKey: "ctrl"},
+                        pinch: {enabled: true},
+                        onZoom: updateReset,
+                    },
+                },
+            },
+        },
+    });
+    resetButton.addEventListener("click", () => {
+        chart.resetZoom();
+        resetButton.disabled = true;
+    });
 </script>
 </p>
 {% endblock %}
