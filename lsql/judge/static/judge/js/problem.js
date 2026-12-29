@@ -2,14 +2,40 @@
  * Copyright Enrique Martín Martín <emartinm@ucm.es> 2020 *
  **********************************************************/
 
+function by_id(id) {
+    return document.getElementById(id);
+}
 
-// Shows a modal window with a title and message
+// Opens a Bootstrap modal window
+function open_modal(id) {
+    bootstrap.Modal.getOrCreateInstance(by_id(id)).show();
+}
+
+// CSRF token from the form
+function csrf_token() {
+    return document.querySelector('input[name="csrfmiddlewaretoken"]').value;
+}
+
+// The button of a collapsible table shows "-" when the table is visible and "+" when it is not.
+// One listener for the whole page, so it also works with the tables received in the feedback
+function update_table_button(event) {
+    const button = document.querySelector(`[data-bs-toggle="collapse"][data-bs-target="#${event.target.id}"].table-toggle`);
+    if (button) {
+        const visible = event.type === 'shown.bs.collapse';
+        button.textContent = visible ? '-' : '+';
+        button.classList.toggle('btn-primary', !visible);
+        button.classList.toggle('btn-secondary', visible);
+    }
+}
+document.addEventListener('shown.bs.collapse', update_table_button);
+document.addEventListener('hidden.bs.collapse', update_table_button);
+
+// Shows a modal window with a title, a message and the notice of the new achievements (if any)
 function show_modal(title, message, achievements) {
-    $('#modal_title').text(title);
-    $('#modal_message').text(message);
-    var html = $.parseHTML(achievements);
-    $('#achieve_sentence').replaceWith(html);
-    $('#result_window').modal("show")
+    by_id('modal_title').textContent = title;
+    by_id('modal_message').textContent = message;
+    by_id('achieve_sentence').innerHTML = achievements || '';
+    open_modal('result_window');
     // Reloads highlight.js to format new code in feedback
     hljs.initHighlighting.called = false;
     hljs.initHighlighting();
@@ -17,48 +43,46 @@ function show_modal(title, message, achievements) {
 
 // Shows a modal windows with a connection error message
 function show_error_modal() {
-     $('#error_window').modal("show");
+    open_modal('error_window');
 }
 
 // Shows the 'solved' mark next to the problem title
 function mark_solved(myJson) {
     if (myJson.verdict == "AC")
-        $('#check-icon').removeClass("icon-hidden");
+        by_id('check-icon')?.classList.remove('icon-hidden');
 }
 
 // Disables the form and shows the spinner
 function update_page_submission_in_progress() {
-    $('#submit_button').attr('disabled', true);
+    by_id('submit_button').disabled = true;
     SqlEditor.setReadOnly(sql_editor, true);
-    $('#spinner_submit').removeAttr('hidden');
+    by_id('spinner_submit').removeAttribute('hidden');
 }
 
 // Enables the form and hides the spinner
 function update_page_submission_received() {
-    $('#submit_button').removeAttr('disabled');
+    by_id('submit_button').disabled = false;
     SqlEditor.setReadOnly(sql_editor, false);
-    $('#spinner_submit').attr('hidden', true);
+    by_id('spinner_submit').setAttribute('hidden', '');
 }
 
 // Shows the feedback in page. If feedback is empty, hides the feedback area
 function show_feedback(html) {
     if (html.length > 0) {
-        $('#results_box').removeAttr('hidden');
-        $('#feedback_content').empty();
-        $('#feedback_content')[0].insertAdjacentHTML('beforeend', html);
+        by_id('results_box').hidden = false;
+        by_id('feedback_content').innerHTML = html;
     } else {
-        $('#results_box').attr('hidden', true);
+        by_id('results_box').hidden = true;
     }
 }
 
 // Shows the DES feedback in the page. If DES feedback is empty, hides the area
 function show_des_feedback(html) {
     if (html.length > 0) {
-        $('#des_box').removeAttr('hidden');
-        $('#des_content').empty();
-        $('#des_content')[0].insertAdjacentHTML('beforeend', html);
+        by_id('des_box').hidden = false;
+        by_id('des_content').innerHTML = html;
     } else {
-        $('#des_box').attr('hidden', true);
+        by_id('des_box').hidden = true;
     }
 }
 
@@ -66,18 +90,18 @@ function show_des_feedback(html) {
 function mark_error_in_editor(myJson) {
     if (myJson.position) {
         SqlEditor.showError(sql_editor, myJson.position, myJson.feedback);
-        $('#feedback_line').removeAttr('hidden');
-        $('#feedback_line').text(myJson.position_msg);
+        by_id('feedback_line').hidden = false;
+        by_id('feedback_line').textContent = myJson.position_msg;
     } else {
         SqlEditor.clearErrors(sql_editor);
-        $('#feedback_line').attr('hidden', true);
+        by_id('feedback_line').hidden = true;
     }
 }
 
 // Submits the solution and receives and shows the verdict
 function send_solution() {
     // Get endpoint from the form
-    let endpoint = $('#endpoint').val();
+    let endpoint = by_id('endpoint').value;
     update_page_submission_in_progress();
 
     var formData = new FormData();
@@ -89,7 +113,7 @@ function send_solution() {
         mode: 'same-origin', // no-cors, *cors, same-origin
         cache: 'no-cache', // *default, no-cache, reload, force-cache, only-if-cached
         credentials: 'same-origin', // include, *same-origin, omit
-        headers: { 'X-CSRFToken': $('input[name="csrfmiddlewaretoken"]').val() }, // CSRF token from form
+        headers: { 'X-CSRFToken': csrf_token() },
         redirect: 'follow', // manual, *follow, error
         referrerPolicy: 'same-origin', // no-referrer, *no-referrer-when-downgrade, origin, origin-when-cross-origin, same-origin, strict-origin, strict-origin-when-cross-origin, unsafe-url
         body: formData // body data type must match 'Content-Type' header
@@ -109,9 +133,8 @@ function send_solution() {
           show_des_feedback(myJson.des);
           mark_error_in_editor(myJson);
           hide_hint_message();
-          // Scroll to the position of the button, to see the possible feedback
-          let scroll_pos = $('#submit_button').offset().top;
-          $("html, body").stop().animate({scrollTop:$(document).height()}, 500, 'swing');
+          // Scroll to the end of the page, to see the possible feedback
+          window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'smooth' });
           show_modal(myJson.title, myJson.message, myJson.achievements);
           update_page_submission_received();
       }).catch(function(e) {
@@ -134,31 +157,31 @@ function load_submission_code(event){
 
 // disable the button if no more available hints
 function disable_button_ask_hint(){
-    $('#button_ask_hint').attr('disabled', true);
+    by_id('button_ask_hint').disabled = true;
 }
 
 // Hides the bottom message of the hint modal window
 function hide_hint_message(){
-    $('#msg_info').attr('style', 'display: none');
+    by_id('msg_info').style.display = 'none';
 }
 
 // Sets the text of bottom message of the hint modal windows and makes it visible
 function show_hint_message(msg){
-    $('#msg_info').attr('style', '');
-    $('#msg_info').text(msg);
+    by_id('msg_info').style.display = '';
+    by_id('msg_info').textContent = msg;
 }
 
 // Request the next hint and updates the hint modal window accordingly
 function show_hint(){
     // Request Get JSON with the next hint information
-    let hint_point = $('#hint_url').val();
+    let hint_point = by_id('hint_url').value;
 
     const config = {
         method: 'POST',
         mode: 'same-origin', // no-cors, *cors, same-origin
         cache: 'no-cache', // *default, no-cache, reload, force-cache, only-if-cached
         credentials: 'same-origin', // include, *same-origin, omit
-        headers: { 'X-CSRFToken': $('input[name="csrfmiddlewaretoken"]').val() }, // CSRF token from form
+        headers: { 'X-CSRFToken': csrf_token() },
         redirect: 'follow', // manual, *follow, error
         referrerPolicy: 'same-origin' // no-referrer, *no-referrer-when-downgrade, origin, origin-when-cross-origin, same-origin, strict-origin, strict-origin-when-cross-origin, unsafe-url
     };
@@ -178,7 +201,7 @@ function show_hint(){
             console.log(myJson);
 
             if (hint.length > 0){
-                $('#info_hint').append(hint);
+                by_id('info_hint').insertAdjacentHTML('beforeend', hint);
                 hide_hint_message();
             }
 

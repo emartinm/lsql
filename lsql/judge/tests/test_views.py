@@ -5,6 +5,7 @@ Unit tests for the feedback module by simulation connections
 """
 
 import os
+import re
 from datetime import datetime
 from http import HTTPStatus
 
@@ -915,6 +916,10 @@ class ViewsTest(TestCase):
         client.login(username="pepe", password="5555")  # nosec B106
         content = client.get(help_url, follow=True).content.decode("utf-8")
         self.assertIn("Presentación", content)
+        # The index has a link to every section, in the same order
+        sections = re.findall(r'<h1 class="help" id="([^"]+)">([^<]+)</h1>', content)
+        self.assertGreater(len(sections), 5)
+        self.assertEqual(re.findall(r'<a class="nav-link py-1" href="#([^"]+)">([^<]+)</a>', content), sections)
 
     def test_statistics(self):
         """Statistics contains some text for staff and redirects standard and not logged users"""
