@@ -7,7 +7,7 @@
 <div class="d-flex">
     <h3 class="tableName">
         {{name}}
-        <button id="btn-{{id}}" class="btn btn-primary btn-sm" data-bs-toggle="collapse" data-bs-target="#table-{{ id }}">+</button>
+        <button id="btn-{{id}}" class="btn btn-primary btn-sm table-toggle" data-bs-toggle="collapse" data-bs-target="#table-{{ id }}">+</button>
     </h3>
 </div>
 {% endif %}
@@ -45,21 +45,3 @@
         {% endfor %}
     </tbody>
 </table>
-<script>
-$('#table-{{ id }}').on('shown.bs.collapse', function () {
-   $('#btn-{{ id }}').text("-");
-   $('#btn-{{ id }}').removeClass("btn-primary");
-   $('#btn-{{ id }}').addClass("btn-secondary");
-});
-
-$('#table-{{ id }}').on('hidden.bs.collapse', function () {
-   $('#btn-{{ id }}').text("+");
-   $('#btn-{{ id }}').removeClass("btn-secondary");
-   $('#btn-{{ id }}').addClass("btn-primary");
-});
-</script>
-
-
-
-
-

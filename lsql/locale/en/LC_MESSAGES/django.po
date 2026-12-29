@@ -844,9 +844,17 @@ msgstr "IE"
 msgid "Cantidad de envíos por día"
 msgstr "Total submissions per day"
 
-#: judge/templates/statistics_submissions.html:94
-msgid "Total de envíos por día"
-msgstr "Total submissions per day"
+#: judge/templates/statistics_submissions.html:66
+msgid ""
+"Arrastra para ampliar un intervalo, Ctrl + rueda para acercar o alejar y "
+"Mayús + arrastrar para desplazarte."
+msgstr ""
+"Drag to zoom into an interval, Ctrl + wheel to zoom in or out, and Shift + "
+"drag to move."
+
+#: judge/templates/statistics_submissions.html:67
+msgid "Ver todo"
+msgstr "Show all"
 
 #: judge/templates/submission.html:7
 msgid "Envío"

@@ -132,6 +132,15 @@ sudo -u <usuario> <base>/app/deploy/manage.sh collectstatic --noinput
 sudo systemctl restart lsql
 ```
 
+Los ficheros estáticos llevan en el nombre un código que depende de su contenido, y las versiones
+antiguas se quedan en `lsql/allstaticfiles/`: así las páginas que ya estaban abiertas siguen
+funcionando. Ocupan poco (unos 25 MB al año como mucho). Para borrarlas, después de actualizar y en
+un momento sin estudiantes, porque durante unos segundos las páginas se quedan sin estilos ni editor:
+
+```sh
+sudo -u <usuario> <base>/app/deploy/manage.sh collectstatic --noinput --clear
+```
+
 ## Copias de seguridad
 
 `deploy/backup.sh` guarda la base de datos de PostgreSQL completa (problemas, colecciones,
