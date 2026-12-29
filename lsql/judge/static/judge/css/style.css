@@ -182,3 +182,8 @@ pre > code.sql-code {
     position: relative;
     height: 350px;
 }
+
+/* The feedback receives focus only to move screen readers to it after the result window */
+#feedback:focus {
+    outline: none;
+}

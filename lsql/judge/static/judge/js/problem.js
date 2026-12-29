@@ -96,6 +96,18 @@ function mark_error_in_editor(myJson) {
     }
 }
 
+// When the window with the verdict closes, brings the feedback (below the editor) into view.
+// If it does not fit in the window, its beginning is shown
+function scroll_to_feedback(event) {
+    if (event.target.id !== 'result_window' || (by_id('results_box').hidden && by_id('des_box').hidden)) {
+        return;
+    }
+    const smooth = !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    by_id('feedback').scrollIntoView({ behavior: smooth ? 'smooth' : 'auto', block: 'nearest' });
+    by_id('feedback').focus({ preventScroll: true });
+}
+document.addEventListener('hidden.bs.modal', scroll_to_feedback);
+
 // Submits the solution and receives and shows the verdict
 function send_solution() {
     // Get endpoint from the form
@@ -131,8 +143,6 @@ function send_solution() {
           show_des_feedback(myJson.des);
           mark_error_in_editor(myJson);
           hide_hint_message();
-          // Scroll to the end of the page, to see the possible feedback
-          window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'smooth' });
           show_modal(myJson.title, myJson.message, myJson.achievements);
           update_page_submission_received();
       }).catch(function(e) {
