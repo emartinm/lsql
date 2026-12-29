@@ -117,7 +117,7 @@ General template for a problem. Provides the following blocks:
 
 {% block solution %}
 <h2 class="statement">{% translate "Solución" %}</h2>
-  <script src="{% static 'judge/js/submit.js' %}"></script>
+  <script src="{% static 'judge/js/problem.js' %}"></script>
   <form onchange="javascript:load_submission_code(event);" class="mb-3">
 	<div class="custom-file">
 		<input type="file" class="custom-file-input" id="customFile" lang="es">
@@ -134,7 +134,7 @@ General template for a problem. Provides the following blocks:
   <form action="javascript:send_solution();">
     {% csrf_token %} {# Includes a hidden input with the CSRF token #}
     <input type="hidden" id="endpoint" name="endpoint" value="{% url 'judge:submit' problem.pk %}">
-    <div id="user_code"></div>
+    <div id="user_code" class="editor mb-2"></div>
     <button id="submit_button" type="submit" class="btn btn-primary">
       <span id="spinner_submit" class="spinner-border spinner-border-sm" role="status" aria-hidden="true" hidden></span>
       <span id="submit_button_text">{% translate "Enviar solución" %}</span>
@@ -189,21 +189,13 @@ General template for a problem. Provides the following blocks:
   </div>
 </div>
 
-<script src="https://cdn.jsdelivr.net/npm/ace-builds@1.43.6/src-min-noconflict/ace.min.js"></script>
+{{ problem.last_code|json_script:"initial-code" }}
+<script src="{% static 'judge/js/sql-editor.min.js' %}"></script>
 <script>
-  // Same font size in the editor as the modal window
-  var el = document.getElementById('modal_message');
-  var style = window.getComputedStyle(el, null).getPropertyValue('font-size');
-  var size = parseInt(style);
-
-  ace.edit("user_code", {
-        theme: "ace/theme/eclipse",
-        mode: "ace/mode/sql",
-        autoScrollEditorIntoView: true,
-        maxLines: 30,
-        minLines: 10,
-        fontSize: size
-    });
+  // Used by the functions in problem.js
+  const sql_editor = SqlEditor.create(document.getElementById('user_code'), {
+    doc: JSON.parse(document.getElementById('initial-code').textContent),
+  });
 </script>
 
 <br/>

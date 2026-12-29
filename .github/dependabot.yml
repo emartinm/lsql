@@ -17,6 +17,15 @@ updates:
           - "minor"
           - "patch"
 
+  # The Editor bundle workflow adds the rebuilt sql-editor.min.js to the PR
+  - package-ecosystem: "npm"
+    directory: "/editor"
+    schedule:
+      interval: "weekly"
+    groups:
+      editor:
+        patterns: ["*"]
+
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:

@@ -20,8 +20,9 @@ Documentación relacionada:
 - **Estudiantes**: colecciones de problemas con su progreso, página de problema con el enunciado,
   las tablas de la base de datos inicial y el resultado esperado, envíos con veredicto y
   retroalimentación (diferencias con el resultado esperado, errores de Oracle con su posición y
-  avisos de DES), historial de envíos, pistas que se desbloquean tras varios envíos, logros y
-  clasificación por grupo. Interfaz en español e inglés.
+  avisos de DES), editor (CodeMirror 6) que marca los errores y recuerda el último envío, historial
+  de envíos, pistas que se desbloquean tras varios envíos, logros y clasificación por grupo.
+  Interfaz en español e inglés.
 - **Profesores** (usuarios *staff*): administración de Django (`/sql/admin/`) para colecciones,
   problemas, pistas y logros; importación de problemas desde ZIP; clasificación de cualquier
   grupo con descarga en ODS; estadísticas de envíos y de participación; filtro de colecciones por
@@ -62,6 +63,7 @@ lsql/judge/             la aplicación
   management/commands/create_users.py   alta de estudiantes desde el CSV de la UCM
   views.py, admin.py    vistas y administración
   tests/                pruebas (con PostgreSQL, Oracle y DES reales)
+editor/                 fuente del editor CodeMirror 6 y script para generarlo
 deploy/                 scripts y plantillas de despliegue (ver DEPLOYMENT.md)
 ```
 

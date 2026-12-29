@@ -271,6 +271,11 @@ def show_problem(request, problem_id):
     problem = get_subclass_problem(problem_id)
     # Stores the flag in an attribute so that the template can use it
     problem.solved = problem.solved_by_user(request.user)
+    # The editor starts with the last submission, ignoring those without code because it was not valid
+    last_submission = (
+        Submission.objects.filter(problem=problem, user=request.user).exclude(code="").order_by("-pk").first()
+    )
+    problem.last_code = last_submission.code if last_submission else ""
     # Filter the expected result to display it
     problem.show_added, problem.show_modified, problem.show_removed = filter_expected_db(
         problem.expected_result[0], problem.initial_db[0]

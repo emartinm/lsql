@@ -941,3 +941,27 @@ class ViewsTest(TestCase):
         # Not logged user -> redirects to admin login
         response = client.get(stats_url, follow=True)
         self.assertEqual(response.redirect_chain, [(login_redirect_stats_url, 302)])
+
+    def test_last_submission_in_editor(self):
+        """The editor of a problem starts with the last code submitted by the user to that problem"""
+        client = Client()
+        collection = create_collection()
+        problem = create_select_problem(collection)
+        other_problem = create_select_problem(collection, "Otro")
+        user = create_user("5555", "pepe")
+        other_user = create_user("5555", "ana")
+        client.login(username="pepe", password="5555")  # nosec B106
+        url = reverse("judge:problem", args=[problem.pk])
+
+        def initial_code(code):
+            return f'<script id="initial-code" type="application/json">{code}</script>'
+
+        # Submissions to other problems or by other users are ignored
+        create_submission(other_problem, user, VerdictCode.AC, "SELECT otro")
+        create_submission(problem, other_user, VerdictCode.AC, "SELECT ana")
+        self.assertContains(client.get(url), initial_code('""'), html=False)
+
+        create_submission(problem, user, VerdictCode.AC, "SELECT primero")
+        create_submission(problem, user, VerdictCode.WA, "SELECT '</script>'")
+        create_submission(problem, user, VerdictCode.VE, "")  # Not valid: its code is not stored
+        self.assertContains(client.get(url), initial_code("\"SELECT '\\u003C/script\\u003E'\""), html=False)
