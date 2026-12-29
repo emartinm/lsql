@@ -609,22 +609,20 @@ def download_ranking(request, collection_id):
 @staff_member_required
 def statistics_submissions(request):
     """Shows statistics page containing charts and other summarized information"""
-    all_submissions_count = submissions_by_day()
-    start = all_submissions_count[0][0] if all_submissions_count else None
-    end = all_submissions_count[-1][0] if all_submissions_count else None
-    ac_submissions = submissions_by_day(start, end, verdict_code=VerdictCode.AC)
-    wa_submissions = submissions_by_day(start, end, verdict_code=VerdictCode.WA)
-    re_submissions = submissions_by_day(start, end, verdict_code=VerdictCode.RE)
+    all_submissions = submissions_by_day()
+    start = all_submissions[0][0] if all_submissions else None
+    end = all_submissions[-1][0] if all_submissions else None
+    # One series per verdict, all of them with the same days
+    submissions_per_day = [
+        {"name": code, "data": submissions_by_day(start, end, verdict_code=code)} for code in VerdictCode.values
+    ]
     sub_count = submission_count()
     involved_users = participation_per_group()
     return render(
         request,
         "statistics_submissions.html",
         {
-            "all_submissions_count": all_submissions_count,
-            "ac_submissions_count": ac_submissions,
-            "wa_submissions_count": wa_submissions,
-            "re_submissions_count": re_submissions,
+            "submissions_per_day": submissions_per_day,
             "submission_count": sub_count,
             "participating_users": involved_users,
         },

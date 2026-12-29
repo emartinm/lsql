@@ -929,6 +929,14 @@ class ViewsTest(TestCase):
         content = client.get(stats_url, follow=True).content.decode("utf-8")
         self.assertIn("Número de envíos", content)
         self.assertIn("TLE", content)
+
+        # One series per verdict in the chart, all of them with the same days
+        problem = create_select_problem(create_collection())
+        create_submission(problem, create_user("1234", "ana"), VerdictCode.AC)
+        series = client.get(stats_url, follow=True).context["submissions_per_day"]
+        self.assertEqual([verdict["name"] for verdict in series], VerdictCode.values)
+        for verdict in series:
+            self.assertEqual([count for _, count in verdict["data"]], [1 if verdict["name"] == "AC" else 0])
         client.logout()
 
         # Standard user -> redirects to admin login

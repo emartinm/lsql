@@ -5,14 +5,22 @@ Methods for obtaining statistical information about submissions
 """
 
 from collections import Counter
+from datetime import UTC, datetime, time
 from statistics import mean, quantiles, stdev
 
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
 from django.db.models import Count
+from django.utils import timezone
 
 from .models import Submission
 from .types import VerdictCode
+
+
+def day_to_epoch(date):
+    """Epoch in milliseconds of the day of 'date' in the time zone of the judge, at 00:00 UTC because charts use UTC"""
+    day = timezone.localtime(date).date()
+    return int(datetime.combine(day, time(), tzinfo=UTC).timestamp()) * 1000
 
 
 def submissions_by_day(start=None, end=None, verdict_code=None):
@@ -27,15 +35,10 @@ def submissions_by_day(start=None, end=None, verdict_code=None):
     codes = VerdictCode.values if verdict_code is None else [verdict_code]
     subs = Submission.objects.filter(verdict_code__in=codes, user__in=active_students).order_by("pk")
 
-    # List of epochs at 00:00 (in milliseconds) of each day for every submission
-    days = list(
-        map(
-            lambda d: int(d.replace(hour=0, minute=0, second=0, microsecond=0).timestamp()) * 1000,
-            subs.values_list("creation_date", flat=True),
-        )
-    )
-    if not days:
-        # No submissions
+    # Day of every submission
+    days = [day_to_epoch(date) for date in subs.values_list("creation_date", flat=True)]
+    if not days and (start is None or end is None):
+        # No submissions to obtain the range of days
         return []
 
     first = days[0] if start is None else start

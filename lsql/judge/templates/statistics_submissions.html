@@ -63,32 +63,37 @@
 <script src="https://cdn.jsdelivr.net/npm/apexcharts@3.26.1/dist/apexcharts.min.js"
         integrity="sha256-L/wKrFoAMCGZhJntzxj0jCUITCWMdFzBtTGCUIvsilA=" crossorigin="anonymous"></script>
 <div id="chartAllSubmissions"></div>
+{{ submissions_per_day|json_script:"submissions-per-day" }}
+{% get_current_language as LANGUAGE_CODE %}
 <script>
+const submissions_per_day = JSON.parse(document.getElementById('submissions-per-day').textContent);
+const verdict_colors = {
+    AC: '#00E396', WA: '#FF0000', RE: '#FF8000', TLE: '#775DD0', VE: '#008FFB', IE: '#546E7A'
+};
+
+// Tooltip of a bar: day, total number of submissions and number of submissions per verdict
+function day_tooltip({ dataPointIndex }) {
+    const counts = submissions_per_day.map((verdict) => verdict.data[dataPointIndex][1]);
+    const total = counts.reduce((sum, count) => sum + count, 0);
+    const day = new Date(submissions_per_day[0].data[dataPointIndex][0]).toLocaleDateString(
+        '{{ LANGUAGE_CODE }}', { dateStyle: 'medium', timeZone: 'UTC' });
+    const rows = submissions_per_day.map((verdict, i) =>
+        `<div><span style="color: ${verdict_colors[verdict.name]}">&#9632;</span> ${verdict.name}: <b>${counts[i]}</b></div>`);
+    return `<div class="apexcharts-tooltip-title">${day} - {% translate 'Total' %}: <b>${total}</b></div>
+            <div class="px-2 pb-1">${rows.join('')}</div>`;
+}
+
 var options = {
-    series: [
-        {
-            name: '{% translate 'WA' %}',
-            data: {{ wa_submissions_count }}
-        },
-        {
-            name: '{% translate 'RE' %}',
-            data: {{ re_submissions_count }}
-        },
-        {
-            name: '{% translate 'AC' %}',
-            data: {{ ac_submissions_count }}
-        },
-        {
-            name: '{% translate 'Total' %}',
-            data: {{ all_submissions_count }}
-        },
-    ],
-    colors: ['#FF0000', '#FF8000', '#00E396', '#008FFB',],
+    series: submissions_per_day,
+    colors: submissions_per_day.map((verdict) => verdict_colors[verdict.name]),
     chart: {
         id: 'all_subs',
-        type: 'area',
+        type: 'bar',
+        stacked: true,
         height: 350,
-        zoom: { autoScaleYaxis: true }
+    },
+    plotOptions: {
+        bar: { columnWidth: '90%' }
     },
     title: {
         text: '{% translate 'Total de envíos por día' %}',
@@ -97,18 +102,14 @@ var options = {
     dataLabels: {
         enabled: false
     },
-    markers: {
-        size: 0,
-        style: 'hollow',
-    },
     xaxis: {
         type: 'datetime',
-        tickAmount: 6,
     },
     tooltip: {
-        x: {
-            format: 'dd MMM yyyy'
-        }
+        // Shared tooltips (the whole column) show the data of other days in bar charts with dates
+        shared: false,
+        intersect: true,
+        custom: day_tooltip
     },
 };
 

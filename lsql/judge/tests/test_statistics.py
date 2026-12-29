@@ -189,3 +189,19 @@ class StatisticsTest(TestCase):
         self.assertEqual(data[group.name]["avg"], 1)
         self.assertEqual(data[group.name]["stdev"], 0)
         self.assertEqual(data[group.name]["quantiles"], "1 - 1.0 - 1.0 - 1.0 - 1")
+
+    def test_submissions_by_day_time_zone(self):
+        """Days start at 00:00 in the time zone of the judge (Madrid), also when the clocks change (2020-3-29)"""
+        problem = create_select_problem(create_collection("Test for statistics"), "Dummy for statistics")
+        user = create_user("0000", "ana")
+        for date in [
+            datetime(2020, 3, 28, 22, 59, tzinfo=pytz.utc),  # 2020-3-28 23:59 in Madrid
+            datetime(2020, 3, 28, 23, 0, tzinfo=pytz.utc),  # 2020-3-29 00:00
+            datetime(2020, 3, 29, 21, 59, tzinfo=pytz.utc),  # 2020-3-29 23:59
+            datetime(2020, 3, 29, 22, 0, tzinfo=pytz.utc),  # 2020-3-30 00:00
+        ]:
+            sub = Submission.objects.create(verdict_code=VerdictCode.AC, user=user, problem=problem)
+            Submission.objects.filter(pk=sub.pk).update(creation_date=date)
+
+        days = [int(datetime(2020, 3, day, tzinfo=pytz.utc).timestamp()) * 1000 for day in (28, 29, 30)]
+        self.assertEqual(submissions_by_day(), [[days[0], 1], [days[1], 2], [days[2], 1]])
