@@ -29,14 +29,14 @@ function mark_solved(myJson) {
 // Disables the form and shows the spinner
 function update_page_submission_in_progress() {
     $('#submit_button').attr('disabled', true);
-    ace.edit('user_code').setReadOnly(true);
+    SqlEditor.setReadOnly(sql_editor, true);
     $('#spinner_submit').removeAttr('hidden');
 }
 
 // Enables the form and hides the spinner
 function update_page_submission_received() {
     $('#submit_button').removeAttr('disabled');
-    ace.edit('user_code').setReadOnly(false);
+    SqlEditor.setReadOnly(sql_editor, false);
     $('#spinner_submit').attr('hidden', true);
 }
 
@@ -62,16 +62,14 @@ function show_des_feedback(html) {
     }
 }
 
-// Selects in the editor the fragment of SQL code that generates a problem if offset if provided
-function select_error_in_editor(myJson) {
+// Marks in the editor the fragment of SQL code that generates a problem if its position is provided
+function mark_error_in_editor(myJson) {
     if (myJson.position) {
-        let line = myJson.position[0];
-        let col = myJson.position[1];
-        ace.edit('user_code').selection.moveCursorTo(line, col, false);
-        ace.edit('user_code').selection.selectAWord();
+        SqlEditor.showError(sql_editor, myJson.position, myJson.feedback);
         $('#feedback_line').removeAttr('hidden');
         $('#feedback_line').text(myJson.position_msg);
     } else {
+        SqlEditor.clearErrors(sql_editor);
         $('#feedback_line').attr('hidden', true);
     }
 }
@@ -83,8 +81,7 @@ function send_solution() {
     update_page_submission_in_progress();
 
     var formData = new FormData();
-    // Extracts code from ACE editor
-    let code = ace.edit('user_code').getValue();
+    let code = SqlEditor.getCode(sql_editor);
     formData.append('code', code);
 
     const config = {
@@ -110,7 +107,7 @@ function send_solution() {
           mark_solved(myJson);
           show_feedback(myJson.feedback);
           show_des_feedback(myJson.des);
-          select_error_in_editor(myJson);
+          mark_error_in_editor(myJson);
           hide_hint_message();
           // Scroll to the position of the button, to see the possible feedback
           let scroll_pos = $('#submit_button').offset().top;
@@ -124,15 +121,13 @@ function send_solution() {
       });
 }
 
-// Loads the text of the uploaded file into de ACE editor
+// Loads the text of the uploaded file into the editor
 function load_submission_code(event){
     var input = event.target;
 
     var reader = new FileReader();
     reader.onload = function(){
-        var text = reader.result;
-        ace.edit('user_code').setValue(reader.result);
-        ace.edit('user_code').selection.clearSelection();
+        SqlEditor.setCode(sql_editor, reader.result);
     };
     reader.readAsText(input.files[0]);
 }

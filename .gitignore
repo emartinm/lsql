@@ -9,3 +9,4 @@ lsql/problem_zips
 lsql/.coverage
 lsql/allstaticfiles/
 des/
+editor/node_modules/
