@@ -202,6 +202,19 @@ def filter_unrecognized_start_of_input(msgs, create, insert, code):
     return filtered_msgs
 
 
+def discard_errors(stmt_msgs):
+    """Given pairs (statement, DES messages), removes the messages of type ERROR and also the INFO messages of
+    those statements with errors, as they only complement the error. WARNING messages are always kept.
+    Useful when Oracle accepts the code: DES errors are then due to unsupported syntax or to the case of names
+    """
+    filtered = []
+    for stmt, msgs in stmt_msgs:
+        if any(msg_type == DesMessageType.ERROR for msg_type, _, _ in msgs):
+            msgs = [msg for msg in msgs if msg[0] == DesMessageType.WARNING]
+        filtered.append((stmt, msgs))
+    return filtered
+
+
 def send_des_unrecognize_input_email(create: str, insert: str, code: str) -> None:
     """Sends an e-mail to admins with the information of the 'Unrecognized start of input' DES error"""
     subject = 'DES error "Unrecognized start of input"'
