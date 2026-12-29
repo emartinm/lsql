@@ -1,9 +1,6 @@
 {% extends "base_menu.html" %}
-{% load i18n %}
+{% load i18n static %}
 {% block contenido %}
-<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.11.1/build/styles/default.min.css">
-<script src="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.11.1/build/highlight.min.js"></script>
-<script>hljs.initHighlightingOnLoad();</script>
 <h1>{% translate "Envío" %} {{submission.pk}}</h1>
 <table class="table table-hover">
     <tbody>
@@ -28,9 +25,7 @@
         <tr>
             <td><strong>{% translate "Código" %}:</strong></td>
             <td>
-                <pre><code>
-{{submission.code}}
-                </code></pre>
+                <div id="submission_code" class="editor mb-2"></div>
                 <a href="{% url 'judge:download_submission' submission.id %}">
                 <button type="button" class="btn btn-primary" title="Script con el código">{% translate "Descargar" %}</button>
                 </a>
@@ -38,4 +33,12 @@
         </tr>
     </tbody>
   </table>
+{{ submission.code|json_script:"initial-code" }}
+<script src="{% static 'judge/js/sql-editor.min.js' %}"></script>
+<script>
+  SqlEditor.create(document.getElementById('submission_code'), {
+    doc: JSON.parse(document.getElementById('initial-code').textContent),
+    readOnly: true,
+  });
+</script>
 {% endblock %}

@@ -9,9 +9,6 @@ General template for a problem. Provides the following blocks:
 {% endcomment %}
 {% load static %}
 {% block contenido %}
-<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.11.1/build/styles/default.min.css">
-<script src="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.11.1/build/highlight.min.js"></script>
-<script>hljs.highlightAll();</script>
 
 {% block name_text %}
 <h1>{{ problem.title_html|safe}}
@@ -189,6 +186,7 @@ General template for a problem. Provides the following blocks:
   const sql_editor = SqlEditor.create(document.getElementById('user_code'), {
     doc: JSON.parse(document.getElementById('initial-code').textContent),
   });
+  SqlEditor.highlight();
 </script>
 
 <br/>

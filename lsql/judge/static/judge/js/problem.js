@@ -36,9 +36,7 @@ function show_modal(title, message, achievements) {
     by_id('modal_message').textContent = message;
     by_id('achieve_sentence').innerHTML = achievements || '';
     open_modal('result_window');
-    // Reloads highlight.js to format new code in feedback
-    hljs.initHighlighting.called = false;
-    hljs.initHighlighting();
+    SqlEditor.highlight(); // New code in the feedback
 }
 
 // Shows a modal windows with a connection error message
@@ -215,6 +213,6 @@ function show_hint(){
                 show_hint_message(msg);
                 disable_button_ask_hint();
             }
-            hljs.highlightAll();
+            SqlEditor.highlight(); // Code in the new hint
         });
 }

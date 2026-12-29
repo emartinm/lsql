@@ -4,16 +4,19 @@
 //   const view = SqlEditor.create(element, {doc: "...", readOnly: false});
 //   SqlEditor.getCode(view) / setCode(view, text) / setReadOnly(view, bool)
 //   SqlEditor.showError(view, [line, col], message) / clearErrors(view)
+//   SqlEditor.highlight(element)  // colors the <pre><code> blocks inside element, which contain SQL
 //
 // Lines and columns start in 0, as the judge reports them.
 
 import { basicSetup, EditorView } from "codemirror";
 import { indentWithTab } from "@codemirror/commands";
 import { PLSQL } from "@codemirror/lang-sql";
-import { indentUnit } from "@codemirror/language";
+import { defaultHighlightStyle, indentUnit } from "@codemirror/language";
 import { lintGutter, setDiagnostics } from "@codemirror/lint";
 import { Compartment, EditorState } from "@codemirror/state";
 import { keymap } from "@codemirror/view";
+import { highlightCode } from "@lezer/highlight";
+import { StyleModule } from "style-mod";
 
 const editable = new Compartment();
 
@@ -62,4 +65,28 @@ export function showError(view, [row, col], message) {
 
 export function clearErrors(view) {
   view.dispatch(setDiagnostics(view.state, []));
+}
+
+// Colors the SQL code of the <pre><code> blocks inside root like the editor. Can be called again
+// when new blocks are added
+export function highlight(root = document) {
+  StyleModule.mount(document, defaultHighlightStyle.module);
+  for (const block of root.querySelectorAll("pre > code:not(.sql-code)")) {
+    const code = block.textContent;
+    const colored = document.createDocumentFragment();
+    highlightCode(
+      code,
+      PLSQL.language.parser.parse(code),
+      defaultHighlightStyle,
+      (text, classes) => {
+        const span = document.createElement("span");
+        span.className = classes;
+        span.textContent = text;
+        colored.append(classes ? span : text);
+      },
+      () => colored.append("\n"),
+    );
+    block.replaceChildren(colored);
+    block.classList.add("sql-code");
+  }
 }
