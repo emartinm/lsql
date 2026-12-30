@@ -4,7 +4,7 @@ Functions that process HTTP connections
 """
 
 import io
-from datetime import datetime, timedelta
+from datetime import datetime
 
 from django.conf import settings
 from django.contrib.admin.views.decorators import staff_member_required
@@ -80,8 +80,22 @@ from .types import OracleStatusCode, ProblemType, VerdictCode
 
 def get_subclass_problem(problem_id):
     """Look for problem 'pk' in the different child classes of Problem"""
-    queryset = Problem.objects.filter(pk=problem_id).select_subclasses()
-    return None if len(queryset) == 0 else queryset[0]
+    return Problem.objects.filter(pk=problem_id).select_subclasses().first()
+
+
+def visible_collections(user):
+    """Collections that the user can see: all of them for teachers, and only the visible ones for students"""
+    collections = Collection.objects.order_by("position", "-creation_date")
+    return collections if user.is_staff else collections.filter(visible=True)
+
+
+def sql_file(content, filename):
+    """Response that downloads a SQL script"""
+    return HttpResponse(
+        content,
+        content_type="application/sql",
+        headers={"Content-Disposition": f"attachment; filename={filename}"},
+    )
 
 
 def first_day_of_course(init_course: datetime) -> datetime:
@@ -108,19 +122,12 @@ def period_or_current_course(start, end):
 
 def check_if_get_achievement(user, verdict):
     """Check if the user get some achievement and return a list of obtained achievements"""
-    obtained_achievements = []
     if verdict == VerdictCode.AC:
-        for ach in AchievementDefinition.objects.all().select_subclasses():
-            if ach.check_and_save(user):
-                obtained_achievements.append(ach)
-
-    # If the verdict != AC (correct) only can get a NumSubmissionsProblemsAchievementDefinition
+        definitions = AchievementDefinition.objects.all().select_subclasses()
     else:
-        for ach in NumSubmissionsProblemsAchievementDefinition.objects.all():
-            if ach.check_and_save(user):
-                obtained_achievements.append(ach)
-
-    return obtained_achievements
+        # The only achievement that does not need a correct submission
+        definitions = NumSubmissionsProblemsAchievementDefinition.objects.all()
+    return [definition for definition in definitions if definition.check_and_save(user)]
 
 
 ##############
@@ -158,27 +165,16 @@ def show_result(request, collection_id):
     if not request.user.is_staff and not collection.visible:
         # Students cannot access ranking of a hidden collection
         return HttpResponseForbidden("Forbidden")
-    result_staff_form = ResultStaffForm(request.GET)
-    result_student_form = ResultStudentForm(request.GET)
-
-    if request.user.is_staff and result_staff_form.is_valid():
-        available_groups = Group.objects.all().order_by("name")
-        group_id = result_staff_form.cleaned_data.get("group")
-        start = result_staff_form.cleaned_data.get("start")
-        end = result_staff_form.cleaned_data.get("end")
-    elif not request.user.is_staff and result_student_form.is_valid():
-        available_groups = request.user.groups.all().order_by("name")
-        group_id = result_student_form.cleaned_data["group"]
-        start, end = None, None
-    elif request.user.is_staff and not result_staff_form.is_valid():
+    form = ResultStaffForm(request.GET) if request.user.is_staff else ResultStudentForm(request.GET)
+    if not form.is_valid():
         # Error 404 with all the validation errors as HTML
-        return HttpResponseNotFound(str(result_staff_form.errors))
-    elif not result_student_form.is_valid():
-        # Error 404 with all the validation errors as HTML
-        return HttpResponseNotFound(str(result_student_form.errors))
+        return HttpResponseNotFound(str(form.errors))
+    group_id = form.cleaned_data["group"]
 
     # Show only groups with students
-    available_groups = [g for g in available_groups if len(g.user_set.filter(is_staff=False)) > 0]
+    groups = Group.objects.all() if request.user.is_staff else request.user.groups.all()
+    groups_with_students = Group.objects.filter(user__is_staff=False)
+    available_groups = groups.filter(pk__in=groups_with_students).order_by("name")
     if not available_groups:
         return render(
             request,
@@ -191,7 +187,8 @@ def show_result(request, collection_id):
     if group not in available_groups:
         return HttpResponseForbidden("Forbidden")
 
-    start, end = period_or_current_course(start, end)
+    # Students cannot choose the dates
+    start, end = period_or_current_course(form.cleaned_data.get("start"), form.cleaned_data.get("end"))
     ranking = collection.ranking(start, end, group)
     return render(
         request,
@@ -210,11 +207,7 @@ def show_result(request, collection_id):
 @login_required
 def show_results(request):
     """Shows the links to enter the ranking of each collection. Hides non-visible collections for students"""
-    if request.user.is_staff:
-        cols = Collection.objects.all().order_by("position", "-creation_date")
-    else:
-        cols = Collection.objects.filter(visible=True).order_by("position", "-creation_date")
-    return render(request, "result.html", {"results": cols})
+    return render(request, "result.html", {"results": visible_collections(request.user)})
 
 
 @login_required
@@ -229,30 +222,24 @@ def show_collections(request):
         return HttpResponseNotFound(str(col_form.errors))
 
     group_id = col_form.cleaned_data.get("group")
-    if group_id is None:
-        authors = get_user_model().objects.filter(is_staff=True)
-        group_name = ""
-    else:
-        authors = get_object_or_404(Group, pk=group_id).user_set.filter(is_staff=True)
-        group_name = get_object_or_404(Group, pk=group_id).name
-
-    if request.user.is_staff:
-        # Teachers see all collections, even those not visible
-        cols = Collection.objects.filter(author__in=authors).order_by("position", "-creation_date")
-    else:
-        cols = Collection.objects.filter(visible=True, author__in=authors).order_by("position", "-creation_date")
+    group = None if group_id is None else get_object_or_404(Group, pk=group_id)
+    authors = get_user_model().objects.filter(is_staff=True)
+    if group is not None:
+        authors = authors.filter(groups=group)
+    cols = visible_collections(request.user).filter(author__in=authors)
     for collection in cols:
         # Templates can only invoke nullary functions or access object attribute, so we store
         # the number of problems solved by the user in an attribute
         collection.num_solved = collection.num_solved_by_user(request.user)
 
-    filter_groups = {
-        group for teacher in get_user_model().objects.filter(is_staff=True) for group in teacher.groups.all()
-    }
     return render(
         request,
         "collections.html",
-        {"collections": cols, "filter_groups": filter_groups, "group_name": group_name},
+        {
+            "collections": cols,
+            "filter_groups": Group.objects.filter(user__is_staff=True).distinct().order_by("name"),
+            "group_name": "" if group is None else group.name,
+        },
     )
 
 
@@ -313,73 +300,45 @@ def show_submissions(request):
      * end (date YYYY-MM-DD, optional)
     """
     form = ShowSubmissionsForm(request.GET)
-    if form.is_valid():
-        problem_id = form.cleaned_data.get("problem_id")
-        problem = get_object_or_404(Problem, pk=problem_id) if problem_id is not None else None
-        user_id = form.cleaned_data.get("user_id")
-        user = get_object_or_404(get_user_model(), id=user_id) if user_id is not None else request.user
-        if not request.user.is_staff and user != request.user:
-            return HttpResponseForbidden("Forbidden")
-        start_form = form.cleaned_data.get("start")
-        start = (
-            datetime(start_form.year, start_form.month, start_form.day)
-            if start_form is not None
-            else datetime(1950, 1, 1)
-        )  # Very old date as default start
-        end_form = form.cleaned_data.get("end")
-        end = datetime(end_form.year, end_form.month, end_form.day) if end_form is not None else datetime.today()
-        if problem is not None:
-            subs = Submission.objects.filter(
-                user=user,
-                problem=problem.id,
-                creation_date__range=[start.astimezone(), end.astimezone() + timedelta(days=1)],
-            ).order_by("-pk")
-        else:
-            subs = Submission.objects.filter(
-                user=user,
-                creation_date__range=[start.astimezone(), end.astimezone() + timedelta(days=1)],
-            ).order_by("-pk")
-    else:
+    if not form.is_valid():
         return HttpResponseNotFound(str(form.errors))
-    return render(request, "submissions.html", {"submissions": subs, "user": user})
+    problem_id, user_id = form.cleaned_data["problem_id"], form.cleaned_data["user_id"]
+    start, end = form.cleaned_data["start"], form.cleaned_data["end"]
+    problem = None if problem_id is None else get_object_or_404(Problem, pk=problem_id)
+    user = request.user if user_id is None else get_object_or_404(get_user_model(), id=user_id)
+    if not request.user.is_staff and user != request.user:
+        return HttpResponseForbidden("Forbidden")
+
+    submissions = Submission.objects.filter(user=user).order_by("-pk")
+    if problem is not None:
+        submissions = submissions.filter(problem=problem)
+    if start is not None:
+        submissions = submissions.filter(creation_date__date__gte=start)
+    if end is not None:
+        submissions = submissions.filter(creation_date__date__lte=end)
+    return render(request, "submissions.html", {"submissions": submissions, "user": user})
 
 
 @login_required
 def show_achievements(request, user_id):
     """Achievements page"""
     user = get_object_or_404(get_user_model(), id=user_id)  # 404 if user doesn't exist
-    achievements_locked = []
-    achievements_unlocked = ObtainedAchievement.objects.filter(user=user)
-    achievements_definitions_unlocked = ObtainedAchievement.objects.filter(user=user).values_list(
-        "achievement_definition", flat=True
-    )
-    all_achievements_definitions = AchievementDefinition.objects.values_list("pk", flat=True)
-    achievements_locked_pk = all_achievements_definitions.difference(achievements_definitions_unlocked)
-    for identifier in achievements_locked_pk:
-        ach = AchievementDefinition.objects.get(pk=identifier)
-        achievements_locked.append(ach)
+    unlocked = ObtainedAchievement.objects.filter(user=user)
+    locked = AchievementDefinition.objects.exclude(pk__in=unlocked.values("achievement_definition")).order_by("pk")
     return render(
         request,
         "achievements.html",
-        {
-            "locked": achievements_locked,
-            "unlocked": achievements_unlocked,
-            "username": user.username,
-        },
+        {"locked": locked, "unlocked": unlocked, "username": user.username},
     )
 
 
 @login_required
 def show_hints(request):
     """Used hints page"""
-    dic = {}
-    hints = UsedHint.objects.filter(user=request.user.pk).order_by("request_date")
-    for hint in hints:
-        if hint.hint_definition.problem.pk in dic:
-            dic[hint.hint_definition.problem.pk].append(hint)
-        else:
-            dic[hint.hint_definition.problem.pk] = [hint]
-    return render(request, "hints.html", {"hints": dic})
+    hints = {}  # {problem pk: [UsedHint]}
+    for hint in UsedHint.objects.filter(user=request.user).order_by("request_date").select_related("hint_definition"):
+        hints.setdefault(hint.hint_definition.problem_id, []).append(hint)
+    return render(request, "hints.html", {"hints": hints})
 
 
 @login_required
@@ -397,22 +356,14 @@ def download_submission(request, submission_id):
     submission = get_object_or_404(Submission, pk=submission_id)
     if submission.user != request.user and not request.user.is_staff:
         return HttpResponseForbidden("Forbidden")
-    response = HttpResponse()
-    response["Content-Type"] = "application/sql"
-    response["Content-Disposition"] = "attachment; filename=code.sql"
-    response.write(submission.code)
-    return response
+    return sql_file(submission.code, "code.sql")
 
 
 @login_required
 def download(_, problem_id):
     """Returns a script with the SQL code for creation and insertion"""
     problem = get_object_or_404(Problem, pk=problem_id)
-    response = HttpResponse()
-    response["Content-Type"] = "application/sql"
-    response["Content-Disposition"] = "attachment; filename=create_insert.sql"
-    response.write(problem.create_sql + "\n\n" + problem.insert_sql_list()[0])
-    return response
+    return sql_file(problem.create_sql + "\n\n" + problem.insert_sql_list()[0], "create_insert.sql")
 
 
 def extend_dictionary_with_des(data, problem, code, ignore_errors=False):
@@ -443,6 +394,38 @@ def first_message_from_errordict(errordict):
     return f"{key}: {line}"
 
 
+def judge_submission(problem, code):
+    """Judges the code and returns a dictionary with the verdict and its message, the feedback of Oracle and DES, and
+    the position of the error if it is known"""
+    data = {"verdict": VerdictCode.IE, "feedback": "", "des": ""}
+    try:
+        data["verdict"], data["feedback"] = problem.judge(code, OracleExecutor.get())  # AC or WA
+        extend_dictionary_with_des(data, problem, code, ignore_errors=True)  # Check DES if needed
+    except ExecutorException as excp:
+        if excp.error_code == OracleStatusCode.EXECUTE_USER_CODE:
+            data["verdict"] = VerdictCode.RE
+            data["feedback"] = (
+                f"{excp.statement} --> {excp.message}"
+                if problem.problem_type() == ProblemType.FUNCTION
+                else excp.message
+            )
+            data["position"] = excp.position
+            data["position_msg"] = _("Posición: línea {row}, columna {col}").format(
+                row=excp.position[0] + 1, col=excp.position[1] + 1
+            )
+            extend_dictionary_with_des(data, problem, code)
+        elif excp.error_code == OracleStatusCode.TLE_USER_CODE:
+            data["verdict"] = VerdictCode.TLE
+            extend_dictionary_with_des(data, problem, code, ignore_errors=True)
+        elif excp.error_code == OracleStatusCode.NUMBER_STATEMENTS:
+            data["verdict"] = VerdictCode.VE
+        elif excp.error_code == OracleStatusCode.COMPILATION_ERROR:
+            data["verdict"] = VerdictCode.WA
+            data["feedback"] = compile_error_to_html_table(excp.message)
+    data["message"] = data["verdict"].message(problem)
+    return data
+
+
 @login_required
 @require_POST
 def submit(request, problem_id):
@@ -453,15 +436,9 @@ def submit(request, problem_id):
     general_problem = get_object_or_404(Problem, pk=problem_id)
     problem = get_subclass_problem(problem_id)
     submit_form = SubmitForm(request.POST)
-    data = {
-        "verdict": VerdictCode.IE,
-        "title": VerdictCode.IE.label,
-        "message": VerdictCode.IE.message(),
-        "feedback": "",
-        "des": "",
-    }
     code = ""
     if submit_form.is_valid():
+        code = submit_form.cleaned_data["code"]
         with connection.cursor() as cursor:
             cursor.execute("SELECT pg_try_advisory_lock(%s)", [request.user.pk])
             (lock_acquired,) = cursor.fetchone()
@@ -470,52 +447,15 @@ def submit(request, problem_id):
             # piling another sandboxed Oracle user onto the shared admin-connection pool
             return HttpResponse(status=429)
         try:
-            try:
-                # AC or WA
-                code = submit_form.cleaned_data["code"]
-                logger.debug("Checking submission to problem PK=%s. Code: %s", problem_id, code)
-                data["verdict"], data["feedback"] = problem.judge(code, OracleExecutor.get())
-                data["title"] = data["verdict"].label
-                data["message"] = data["verdict"].message()
-                extend_dictionary_with_des(data, problem, code, ignore_errors=True)  # Check DES if needed
-            except ExecutorException as excp:
-                # Exceptions when judging: RE, TLE, VE or IE
-                if excp.error_code == OracleStatusCode.EXECUTE_USER_CODE:
-                    data["verdict"] = VerdictCode.RE
-                    data["title"] = VerdictCode.RE.label
-                    data["message"] = VerdictCode.RE.message()
-                    data["feedback"] = (
-                        f"{excp.statement} --> {excp.message}"
-                        if problem.problem_type() == ProblemType.FUNCTION
-                        else excp.message
-                    )
-                    data["position"] = excp.position
-                    data["position_msg"] = _("Posición: línea {row}, columna {col}").format(
-                        row=excp.position[0] + 1, col=excp.position[1] + 1
-                    )
-                    extend_dictionary_with_des(data, problem, code)  # Check DES if needed
-                elif excp.error_code == OracleStatusCode.TLE_USER_CODE:
-                    data["verdict"] = VerdictCode.TLE
-                    data["title"] = VerdictCode.TLE.label
-                    data["message"] = VerdictCode.TLE.message()
-                    extend_dictionary_with_des(data, problem, code, ignore_errors=True)  # Check DES if needed
-                elif excp.error_code == OracleStatusCode.NUMBER_STATEMENTS:
-                    data["verdict"] = VerdictCode.VE
-                    data["title"] = VerdictCode.VE.label
-                    data["message"] = VerdictCode.VE.message(problem)
-                    data["feedback"] = ""  # Feedback not needed
-                elif excp.error_code == OracleStatusCode.COMPILATION_ERROR:
-                    data["verdict"] = VerdictCode.WA
-                    data["title"] = VerdictCode.WA.label
-                    data["message"] = VerdictCode.WA.message()
-                    data["feedback"] = compile_error_to_html_table(excp.message)
+            logger.debug("Checking submission to problem PK=%s. Code: %s", problem_id, code)
+            data = judge_submission(problem, code)
         finally:
             with connection.cursor() as cursor:
                 cursor.execute("SELECT pg_advisory_unlock(%s)", [request.user.pk])
     else:
-        data["verdict"] = VerdictCode.VE
-        data["title"] = VerdictCode.VE.label
-        data["message"] = first_message_from_errordict(submit_form.errors)
+        message = first_message_from_errordict(submit_form.errors)
+        data = {"verdict": VerdictCode.VE, "message": message, "feedback": "", "des": ""}
+    data["title"] = data["verdict"].label
 
     submission = Submission(
         code=code[:5000],
@@ -583,12 +523,7 @@ def download_ranking(request, collection_id):
         return HttpResponseNotFound(str(result_form.errors))  # Invalid parameters
 
     group = get_object_or_404(Group, pk=result_form.cleaned_data["group"])
-    start = result_form.cleaned_data.get("start")
-    end = result_form.cleaned_data.get("end")
-    # Extends 'end' to 23:59:59 to cover today's latest submissions. Otherwise, ranking is not
-    # updated until next day (as plain dates have time 00:00:00)
-    end = datetime(end.year, end.month, end.day, 23, 59, 59).astimezone()
-    start = datetime(start.year, start.month, start.day, 0, 0, 0).astimezone()
+    start, end = period_or_current_course(result_form.cleaned_data["start"], result_form.cleaned_data["end"])
 
     sheet_rows = [
         # Sheet header: collection name, dates and group in first 4 rows
@@ -675,39 +610,26 @@ def statistics_executor(request, name):
 def get_hint(request, problem_id):
     """Hint request, returns a JSON with the information of the next hint"""
     problem = get_object_or_404(Problem, pk=problem_id)
-    num_subs = Submission.objects.filter(problem=problem, user=request.user).count()
-    list_hints = Hint.objects.filter(problem=problem).order_by("num_submit")
-    list_used_hints = UsedHint.objects.filter(user=request.user.pk).filter(hint_definition__problem=problem)
-    data = {"hint": "", "msg": "", "more_hints": False}
-    num_hint = list_used_hints.count()
+    hints = Hint.objects.filter(problem=problem).order_by("num_submit")
+    num_hints = hints.count()
+    num_used = UsedHint.objects.filter(user=request.user, hint_definition__problem=problem).count()
+    data = {"hint": "", "msg": "", "more_hints": True}
 
-    # if there are not more hints available
-    if list_hints.count() == list_used_hints.count():
-        data["more_hints"] = False
-        data["msg"] = _("No hay más pistas disponibles para este ejercicio.")
-    else:
-        hint = list_hints[num_hint]
-
-        # if the number of wrong submission is less than the number of submissions
-        if num_subs >= hint.num_submit:
-            hint_number = list_used_hints.count() + 1
-            context = {"hint_number": hint_number, "text": hint.get_text_html()}
-            html = render_to_string("hint.html", context)
-            data["hint"] = html
-            used_hint = UsedHint(user=request.user, hint_definition=hint)
-            used_hint.save()
-            if list_hints.count() == list_used_hints.count():
-                data["more_hints"] = False
-                data["msg"] = _("No hay más pistas disponibles para este ejercicio.")
-            else:
-                data["more_hints"] = True
-        else:
-            num = hint.num_submit - num_subs
-            data["more_hints"] = True
+    if num_used < num_hints:
+        hint = hints[num_used]
+        missing = hint.num_submit - Submission.objects.filter(problem=problem, user=request.user).count()
+        if missing > 0:
             data["msg"] = ngettext(
                 "Te falta %(num)d envío para desbloquear la siguiente pista",
                 "Te faltan %(num)d envíos para desbloquear la siguiente pista",
-                num,
-            ) % {"num": num}
+                missing,
+            ) % {"num": missing}
+        else:
+            UsedHint.objects.create(user=request.user, hint_definition=hint)
+            num_used += 1
+            data["hint"] = render_to_string("hint.html", {"hint_number": num_used, "text": hint.get_text_html()})
 
+    if num_used == num_hints:
+        data["more_hints"] = False
+        data["msg"] = _("No hay más pistas disponibles para este ejercicio.")
     return JsonResponse(data)
