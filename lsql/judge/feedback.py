@@ -185,30 +185,23 @@ def compare_select_results(expected, obtained, order, initial_db=None):
     return verdict, feedback
 
 
-def compare_discriminant_db(correct, incorrect, order):
-    """Compare the two db from discriminant type problem"""
-    feedback = feedback_headers(correct, incorrect, None)
-    if not feedback:
-        feedback = feedback_rows_discriminant(correct, incorrect, order)
-    verdict = VerdictCode.WA if feedback else VerdictCode.AC
-    return verdict, feedback
-
-
-def feedback_rows_discriminant(correct, incorrect, order):
+def compare_discriminant_db(incorrect, correct, order):
     """
-    :param correct: expected result ({'header': list, 'rows': list})
-    :param incorrect: obtained result ({'header': list, 'rows': list})
-    :param order: consider order when comparing rows
-    :return: (str) HTML code with the feedback, or '' if the table rows are not equal (considering order)
+    Checks if the results of both queries of a discriminant problem are different, i.e., one of them
+    contains rows (or repetitions of a row) that do not appear in the other
+    :param incorrect: result of the incorrect query ({'header': list, 'rows': list})
+    :param correct: result of the correct query ({'header': list, 'rows': list})
+    :param order: the same rows in different order are also considered different
+    :return: (verdict, feedback), where verdict is AC if the results are different and WA otherwise
     """
-    correct_tuples = [tuple(r) for r in correct["rows"]]
-    incorrect_tuples = [tuple(r) for r in incorrect["rows"]]
-    correct_multiset = Multiset(correct_tuples)
-    incorrect_multiset = Multiset(incorrect_tuples)
-    obtained_not_expected = correct_multiset - incorrect_multiset
-    if (order and correct != incorrect) or obtained_not_expected:
-        return ""
-    return render_to_string("feedback_table_result.html", {"obtained": incorrect})
+    feedback = feedback_headers(incorrect, correct)
+    if feedback:
+        return VerdictCode.WA, feedback
+    incorrect_rows = [tuple(r) for r in incorrect["rows"]]
+    correct_rows = [tuple(r) for r in correct["rows"]]
+    if Multiset(incorrect_rows) != Multiset(correct_rows) or (order and incorrect_rows != correct_rows):
+        return VerdictCode.AC, ""
+    return VerdictCode.WA, render_to_string("feedback_table_result.html", {"obtained": correct})
 
 
 def compare_db_results(expected_db, obtained_db):

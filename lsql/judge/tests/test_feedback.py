@@ -359,6 +359,10 @@ class FeedbackTest(TestCase):
         self.assertEqual(compare_discriminant_db(header_e, header_o, False)[0], VerdictCode.WA)
         # Correct answer
         self.assertEqual(compare_discriminant_db(ac_e, ac_o, False)[0], VerdictCode.AC)
+        # The incorrect query can also return fewer rows
+        self.assertEqual(compare_discriminant_db(ac_o, ac_e, False)[0], VerdictCode.AC)
+        # The order is different but it is not relevant
+        self.assertEqual(compare_discriminant_db(order_1, order_2, False)[0], VerdictCode.WA)
         # Correct answer with order
         self.assertEqual(compare_discriminant_db(order_1, order_2, True)[0], VerdictCode.AC)
         # Incorrect answer with order
@@ -369,7 +373,7 @@ class FeedbackTest(TestCase):
         # Incorrect answer without order
         self.assertIn(
             "La inserción que has propuesto no permite detectar el comportamiento erróneo de la sentencia.",
-            compare_discriminant_db(ac_o, ac_e, False)[1],
+            compare_discriminant_db(ac_e, ac_e, False)[1],
         )
 
     def test_feedback_keeps_spaces(self):

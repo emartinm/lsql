@@ -10,6 +10,7 @@ from django.test import Client, TestCase
 from django.urls import reverse
 
 from judge.models import (
+    DiscriminantProblem,
     FunctionProblem,
     NumSolvedTypeAchievementDefinition,
     NumSubmissionsProblemsAchievementDefinition,
@@ -18,6 +19,7 @@ from judge.models import (
     SelectProblem,
     TriggerProblem,
 )
+from judge.oracle_driver import OracleExecutor
 from judge.tests.test_common import (
     TestPaths,
     create_collection,
@@ -204,6 +206,30 @@ class SubmitTest(TestCase):
             response = client.post(submit_url_select, {"code": stmt}, follow=True)
             self.assertEqual(response.json()["verdict"], VerdictCode.WA)
             self.assertIn("Generado por tu código SQL: 0 columnas", response.json()["feedback"])
+
+    def test_discriminant_more_or_fewer_rows(self):
+        """An INSERT is correct if the incorrect query returns more rows than the correct one, and also if it returns
+        fewer rows"""
+        oracle = OracleExecutor.get()
+        all_clubs = "SELECT name FROM club LEFT JOIN player ON club.id = player.club"
+        with_players = "SELECT name FROM club JOIN player ON club.id = player.club"
+        for correct, incorrect in ((with_players, all_clubs), (all_clubs, with_players)):
+            for check_order in (False, True):
+                with self.subTest(incorrect=incorrect, check_order=check_order):
+                    problem = DiscriminantProblem(
+                        title_md="Clubs",
+                        create_sql="CREATE TABLE club (id INT, name VARCHAR(9)); CREATE TABLE player (club INT);",
+                        insert_sql="INSERT INTO club VALUES (1, 'A'); INSERT INTO player VALUES (1);",
+                        correct_query=correct,
+                        incorrect_query=incorrect,
+                        check_order=check_order,
+                    )
+                    # A club without players
+                    verdict, _ = problem.judge("INSERT INTO club VALUES (2, 'B')", oracle)
+                    self.assertEqual(verdict, VerdictCode.AC)
+                    # Both queries return the same rows
+                    verdict, _ = problem.judge("INSERT INTO player VALUES (1)", oracle)
+                    self.assertEqual(verdict, VerdictCode.WA)
 
     def test_discriminant_problem(self):
         """Test for the view of a discriminant problem"""
