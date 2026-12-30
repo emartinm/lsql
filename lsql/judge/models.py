@@ -28,15 +28,7 @@ from .feedback import (
     compare_select_results,
 )
 from .oracle_driver import OracleExecutor
-from .parse import (
-    get_problem_type_from_zip,
-    load_discriminant_problem,
-    load_dml_problem,
-    load_function_problem,
-    load_proc_problem,
-    load_select_problem,
-    load_trigger_problem,
-)
+from .parse import get_problem_type_from_zip, load_problem
 from .types import DesMessageType, ProblemType, VerdictCode
 
 
@@ -75,19 +67,16 @@ def load_many_problems(file, collection):
 
 def load_problem_from_file(file):
     """Load the problem from file using the type in the JSON file"""
-    problem_types = {
-        ProblemType.SELECT: (SelectProblem, load_select_problem),
-        ProblemType.DML: (DMLProblem, load_dml_problem),
-        ProblemType.FUNCTION: (FunctionProblem, load_function_problem),
-        ProblemType.PROC: (ProcProblem, load_proc_problem),
-        ProblemType.TRIGGER: (TriggerProblem, load_trigger_problem),
-        ProblemType.DISC: (DiscriminantProblem, load_discriminant_problem),
+    problem_classes = {
+        ProblemType.SELECT: SelectProblem,
+        ProblemType.DML: DMLProblem,
+        ProblemType.FUNCTION: FunctionProblem,
+        ProblemType.PROC: ProcProblem,
+        ProblemType.TRIGGER: TriggerProblem,
+        ProblemType.DISC: DiscriminantProblem,
     }
-    problem_type = get_problem_type_from_zip(file)
-    prob_class, load_fun = problem_types[problem_type]
-
-    problem = prob_class()
-    load_fun(problem, file)
+    problem = problem_classes[get_problem_type_from_zip(file)]()
+    load_problem(problem, file)
     return problem
 
 
@@ -266,14 +255,36 @@ class Problem(models.Model):
         return f"(PK {self.pk}) {self.title_md}"
 
     def clean(self):
-        """Check the number of statements and creates HTML versions from MarkDown"""
-        super().clean()
+        """Loads the ZIP file (if it is set), checks the number of statements, creates HTML versions from MarkDown and
+        executes the solution to store the expected result"""
+        try:
+            if self.zipfile:
+                # Replaces the fields with the information from the file
+                load_problem(self, self.zipfile)
+                self.zipfile.close()  # Avoids ResourceWarning in Django storage.py
+                self.zipfile = None  # Avoids storing the file in the filesystem
 
-        if self.min_stmt > self.max_stmt:
-            raise ValidationError("Invalid statement range", code="invalid_stmt_range")
+            super().clean()
+            if self.min_stmt > self.max_stmt:
+                raise ValidationError("Invalid statement range", code="invalid_stmt_range")
 
-        self.title_html = markdown_to_html(self.title_md, remove_initial_p=True)
-        self.text_html = markdown_to_html(self.text_md, remove_initial_p=False)
+            self.title_html = markdown_to_html(self.title_md, remove_initial_p=True)
+            self.text_html = markdown_to_html(self.text_md, remove_initial_p=False)
+            self.solve(OracleExecutor.get())
+        except Exception as excp:
+            raise ValidationError(excp) from excp
+
+    def solve(self, executor):
+        """Executes the solution of the teacher and stores the initial databases and the expected results"""
+        raise NotImplementedError
+
+    def solve_with_select(self, query, executor):
+        """Implementation of solve() when the solution is the result of a query in each one of the databases"""
+        self.expected_result, self.initial_db = [], []
+        for insert_sql in self.insert_sql_list():
+            res = executor.execute_select_test((self.create_sql, insert_sql), query, output_db=True)
+            self.expected_result.append(res["result"])
+            self.initial_db.append(res["db"])
 
     def template(self):
         """Name of the HTML template used to show the problem"""
@@ -350,7 +361,40 @@ class Problem(models.Model):
         return self.insert_sql.split(self.__INSERT_SEPARATION)
 
 
-class SelectProblem(Problem):
+class DesMessagesMixin:
+    """Problems whose code can be analyzed with DES"""
+
+    def get_des_messages(self):
+        """Return a list [DES_messages] **for every test data base**. A DES_messages object is a
+        list of pairs (statement, [DES message])"""
+        return [self.des_messages(insert, self.solution) for insert in self.insert_sql_list()]
+
+    def validate_des(self, min_level=DesMessageType.ERROR):
+        """Validates that the current problem does not generate any error message with
+        level smaller than 'level' (by default ERROR). If some message is found,
+        raises a ValidationError with that first message
+        """
+        for bd_msgs in self.get_des_messages():
+            for stmt, msg_list in bd_msgs:
+                for des_level, text, stmt_snippet in msg_list:
+                    if des_level <= min_level:
+                        raise ValidationError(
+                            f"DES Validation error in <{stmt.strip()}>. Error code: {des_level}. "
+                            f"Error message: {text}. Snippet: {stmt_snippet}"
+                        )
+
+    def user_des_messages(self, insert, code, ignore_errors):
+        """DES messages of the user code: list of pairs (statement, [DES message]), empty if DES fails.
+        If ignore_errors, discards DES errors"""
+        try:
+            messages = self.des_messages(insert, code)
+        except DESException as excp:
+            send_des_error_email(excp, self.pk, self.problem_type().name, str(self.create_sql), code)
+            return []
+        return discard_errors(messages) if ignore_errors else messages
+
+
+class SelectProblem(DesMessagesMixin, Problem):
     """Problem that requires a SELECT statement as solution"""
 
     check_order = models.BooleanField(default=False)
@@ -362,98 +406,38 @@ class SelectProblem(Problem):
 
         verbose_name_plural = "Problem_Select"
 
-    def clean(self):
-        """Executes the problem and stores the expected result"""
-        try:
-            if self.zipfile:
-                # Replaces the fields with the information from the file
-                load_select_problem(self, self.zipfile)
-                self.zipfile.close()  # Avoids ResourceWarning in Django storage.py
-                self.zipfile = None  # Avoids storing the file in the filesystem
-            super().clean()
-            self.expected_result = []
-            self.initial_db = []
-            executor = OracleExecutor.get()
-            for insert_sql in self.insert_sql_list():
-                res = executor.execute_select_test((self.create_sql, insert_sql), self.solution, output_db=True)
-                self.expected_result.append(res["result"])
-                self.initial_db.append(res["db"])
-            # self.validate_des(DesMessageType.ERROR)  # DES validation of new problems is disabled
-        except Exception as excp:
-            raise ValidationError(excp) from excp
+    def solve(self, executor):
+        self.solve_with_select(self.solution, executor)
 
     def template(self):
         return "problem_select.html"
 
     def judge(self, code, executor):
-        first_insert_sql = self.insert_sql_list()[0]
-        oracle_result = executor.execute_select_test((self.create_sql, first_insert_sql), code, output_db=False)
-        # Check first code with first db
-        verdict, feedback = compare_select_results(self.expected_result[0], oracle_result["result"], self.check_order)
-        if verdict != VerdictCode.AC:
-            return verdict, feedback
-        # Get results using secondary dbs
-        insert_sql_extra_list = self.insert_sql_list()[1:]
-        initial_db_count = 1
-        for insert_sql_extra in insert_sql_extra_list:
-            oracle_result_extra = executor.execute_select_test(
-                (self.create_sql, insert_sql_extra), code, output_db=False
+        for i, insert_sql in enumerate(self.insert_sql_list()):
+            obtained = executor.execute_select_test((self.create_sql, insert_sql), code)["result"]
+            # The page of the problem shows the first database, so the feedback only includes the secondary ones
+            initial_db = None if i == 0 else self.initial_db[i]
+            verdict, feedback = compare_select_results(
+                self.expected_result[i], obtained, self.check_order, initial_db
             )
-            # Check secondary results
-            verdict_extra, feedback_extra = compare_select_results(
-                self.expected_result[initial_db_count],
-                oracle_result_extra["result"],
-                self.check_order,
-                self.initial_db[initial_db_count],
-            )
-            if verdict_extra != VerdictCode.AC:
-                return verdict_extra, feedback_extra
-            initial_db_count += 1
-        # If all results are correct then return the first one
+            if verdict != VerdictCode.AC:
+                break
         return verdict, feedback
 
     def problem_type(self):
         return ProblemType.SELECT
 
-    def get_des_messages(self):
-        """Return a list [DES_messages] **for every test data base**. A DES_messages object is a
-        list of pairs (statement, [DES message]) or None"""
-        des = DesExecutor.get()
-        des_messages = []
-        for insert in self.insert_sql_list():
-            des_messages.append(des.get_des_messages_select(self.create_sql, insert, self.solution))
-        return des_messages
+    def des_messages(self, insert, code):
+        """DES messages of a query"""
+        return DesExecutor.get().get_des_messages_select(self.create_sql, insert, code)
 
     def get_des_messages_solution(self, code, ignore_errors=False):
         """Return a flat list of DES messages obtained for the user code. If ignore_errors, discards DES errors"""
-        des = DesExecutor.get()
-        # Checks DES only with the first DB
-        try:
-            des_messages = des.get_des_messages_select(self.create_sql, "", code)  # INSERT are not needed
-        except DESException as excp:
-            send_des_error_email(excp, self.pk, "SELECT", str(self.create_sql), code)
-            return []
-        if ignore_errors:
-            des_messages = discard_errors(des_messages)
-        messages = [(msg_type, msg, snippet) for _, msgs in des_messages for msg_type, msg, snippet in msgs if msgs]
-        return messages
-
-    def validate_des(self, min_level=DesMessageType.ERROR):
-        """Validates that the current problem does not generate any error message with
-        level smaller than 'level' (by default ERROR)"""
-        des_messages = self.get_des_messages()
-        for bd_msgs in des_messages:
-            for stmt, msg_list in bd_msgs:
-                for des_level, text, stmt_snippet in msg_list:
-                    if des_level <= min_level:
-                        error_msg = (
-                            f"DES Validation error in <{stmt}>. Error code: {des_level}. "
-                            f"Error message: {text}. Snippet: {stmt_snippet}"
-                        )
-                        raise ValidationError(error_msg)
+        des_messages = self.user_des_messages("", code, ignore_errors)  # INSERT are not needed
+        return [msg for _, msgs in des_messages for msg in msgs]
 
 
-class DMLProblem(Problem):
+class DMLProblem(DesMessagesMixin, Problem):
     """Problem that requires one or more DML statements (INSERT, UPDATE, CREATE...) as solution"""
 
     # IMPORTANT: This problem does not support multiple initial db. It only uses the first db
@@ -466,22 +450,10 @@ class DMLProblem(Problem):
 
         verbose_name_plural = "Problem_DML"
 
-    def clean(self):
-        """Executes the problem and stores the expected result"""
-        try:
-            if self.zipfile:
-                # Replaces the fields with the information from the file
-                load_dml_problem(self, self.zipfile)
-                self.zipfile.close()  # Avoids ResourceWarning in Django storage.py
-                self.zipfile = None  # Avoids storing the file in the filesystem
-
-            super().clean()
-            executor = OracleExecutor.get()
-            res = executor.execute_dml_test((self.create_sql, self.insert_sql), self.solution, pre_db=True)
-            self.expected_result = [res["post"]]
-            self.initial_db = [res["pre"]]
-        except Exception as excp:
-            raise ValidationError(excp) from excp
+    def solve(self, executor):
+        res = executor.execute_dml_test((self.create_sql, self.insert_sql), self.solution, pre_db=True)
+        self.expected_result = [res["post"]]
+        self.initial_db = [res["pre"]]
 
     def template(self):
         return "problem_dml.html"
@@ -499,50 +471,19 @@ class DMLProblem(Problem):
     def problem_type(self):
         return ProblemType.DML
 
-    def get_des_messages(self):
-        """Return a list [DES_messages] **for every test data base**. A DES_messages object is a
-        list of pairs (statement, [DES message]) or None"""
-        des = DesExecutor.get()
-        des_messages = []
-        for insert in self.insert_sql_list():
-            des_messages.append(des.get_des_messages_dml(self.create_sql, insert, self.solution))
-        return des_messages
+    def des_messages(self, insert, code):
+        """DES messages of a sequence of DML statements"""
+        return DesExecutor.get().get_des_messages_dml(self.create_sql, insert, code)
 
     def get_des_messages_solution(self, code, ignore_errors=False):
         """Return a flat list of DES messages obtained for the user code. If ignore_errors, discards DES errors"""
-        des = DesExecutor.get()
-        # Checks DES only with the first DB
-        try:
-            des_messages = des.get_des_messages_dml(self.create_sql, self.insert_sql_list()[0], code)
-            # Needed because DES generate "No tuple met the 'where' condition for updating" if omitted
-        except DESException as excp:
-            send_des_error_email(excp, self.pk, "DML", str(self.create_sql), code)
-            return []
-        if ignore_errors:
-            des_messages = discard_errors(des_messages)
+        # Checks DES only with the first DB. It is needed because DES generates "No tuple met the 'where' condition for
+        # updating" if omitted
+        des_messages = self.user_des_messages(self.insert_sql_list()[0], code, ignore_errors)
         # Uses the whole statement as snippet because:
         # A) DES doesn't seem to provide detailed snippets for DML errors
         # B) DML problems can have several statements, so messages without context are difficult to understand
-        messages = [
-            (msg_type, msg, stmt.strip()) for stmt, msgs in des_messages for msg_type, msg, snippet in msgs if msgs
-        ]
-        return messages
-
-    def validate_des(self, min_level=DesMessageType.ERROR):
-        """Validates that the current problem does not generate any error message with
-        level smaller than 'level' (by default ERROR). If some message is found,
-        raises a ValidationError with that first message
-        """
-        des_messages = self.get_des_messages()
-        for bd_msgs in des_messages:
-            for stmt, msg_list in bd_msgs:
-                for des_level, text, stmt_snippet in msg_list:
-                    if des_level <= min_level:
-                        error_msg = (
-                            f"DES Validation error in <{stmt.strip()}>. Error code: {des_level}. "
-                            f"Error message: {text}. Snippet: {stmt_snippet}"
-                        )
-                        raise ValidationError(error_msg)
+        return [(msg_type, msg, stmt.strip()) for stmt, msgs in des_messages for msg_type, msg, _ in msgs]
 
 
 class FunctionProblem(Problem):
@@ -559,22 +500,10 @@ class FunctionProblem(Problem):
 
         verbose_name_plural = "Problem_Function"
 
-    def clean(self):
-        """Executes the problem and stores the expected result"""
-        try:
-            if self.zipfile:
-                # Replaces the fields with the information from the file
-                load_function_problem(self, self.zipfile)
-                self.zipfile.close()  # Avoids ResourceWarning in Django storage.py
-                self.zipfile = None  # Avoids storing the file in the filesystem
-
-            super().clean()
-            executor = OracleExecutor.get()
-            res = executor.execute_function_test((self.create_sql, self.insert_sql), self.solution, self.calls)
-            self.expected_result = [res["results"]]
-            self.initial_db = [res["db"]]
-        except Exception as excp:
-            raise ValidationError(excp) from excp
+    def solve(self, executor):
+        res = executor.execute_function_test((self.create_sql, self.insert_sql), self.solution, self.calls)
+        self.expected_result = [res["results"]]
+        self.initial_db = [res["db"]]
 
     def template(self):
         return "problem_function.html"
@@ -610,24 +539,10 @@ class ProcProblem(Problem):
     def template(self):
         return "problem_proc.html"
 
-    def clean(self):
-        """Executes the problem and stores the expected result"""
-        try:
-            if self.zipfile:
-                # Replaces the fields with the information from the file
-                load_proc_problem(self, self.zipfile)
-                self.zipfile.close()  # Avoids ResourceWarning in Django storage.py
-                self.zipfile = None  # Avoid saving the file to the filesystem
-
-            super().clean()
-            executor = OracleExecutor.get()
-            res = executor.execute_proc_test(
-                (self.create_sql, self.insert_sql), self.solution, self.proc_call, pre_db=True
-            )
-            self.expected_result = [res["post"]]
-            self.initial_db = [res["pre"]]
-        except Exception as excp:
-            raise ValidationError(excp) from excp
+    def solve(self, executor):
+        res = executor.execute_proc_test((self.create_sql, self.insert_sql), self.solution, self.proc_call, pre_db=True)
+        self.expected_result = [res["post"]]
+        self.initial_db = [res["pre"]]
 
     def judge(self, code, executor):
         oracle_result = executor.execute_proc_test(
@@ -656,24 +571,10 @@ class TriggerProblem(Problem):
     def template(self):
         return "problem_trigger.html"  # The same template works
 
-    def clean(self):
-        """Executes the problem and stores the expected result"""
-        try:
-            if self.zipfile:
-                # Replaces the fields with the information from the file
-                load_trigger_problem(self, self.zipfile)
-                self.zipfile.close()  # Avoids ResourceWarning in Django storage.py
-                self.zipfile = None  # Avoids storing the file in the filesystem
-
-            super().clean()
-            executor = OracleExecutor.get()
-            res = executor.execute_trigger_test(
-                (self.create_sql, self.insert_sql), self.solution, self.tests, pre_db=True
-            )
-            self.expected_result = [res["post"]]
-            self.initial_db = [res["pre"]]
-        except Exception as excp:
-            raise ValidationError(excp) from excp
+    def solve(self, executor):
+        res = executor.execute_trigger_test((self.create_sql, self.insert_sql), self.solution, self.tests, pre_db=True)
+        self.expected_result = [res["post"]]
+        self.initial_db = [res["pre"]]
 
     def judge(self, code, executor):
         oracle_result = executor.execute_trigger_test(
@@ -701,26 +602,8 @@ class DiscriminantProblem(Problem):
     def template(self):
         return "problem_disc.html"
 
-    def clean(self):
-        """Executes the problem and stores the expected result"""
-        try:
-            if self.zipfile:
-                # Replaces the fields with the information from the file
-                load_discriminant_problem(self, self.zipfile)
-                self.zipfile.close()  # Avoids ResourceWarning in Django storage.py
-                self.zipfile = None  # Avoids storing the file in the filesystem
-
-            super().clean()
-            executor = OracleExecutor.get()
-            self.expected_result = []
-            self.initial_db = []
-            # In this case (this type of problem) there are only one database
-            for insert_sql in self.insert_sql_list():
-                res = executor.execute_select_test((self.create_sql, insert_sql), self.incorrect_query, output_db=True)
-                self.expected_result.append(res["result"])
-                self.initial_db.append(res["db"])
-        except Exception as excp:
-            raise ValidationError(excp) from excp
+    def solve(self, executor):
+        self.solve_with_select(self.incorrect_query, executor)
 
     def judge(self, code, executor):
         insert_sql = self.insert_sql_list()[0]  # In this type of problem there is only one database
@@ -753,6 +636,23 @@ class Submission(models.Model):
         return VerdictCode(self.verdict_code).html_short_name()
 
 
+def first_submissions(user, **filters):
+    """List of pairs (problem pk, date of the first submission that meets the filters) for each problem, sorted by
+    date"""
+    return list(
+        Submission.objects.filter(user=user, **filters)
+        .values("problem")
+        .annotate(first_date=Min("creation_date"))
+        .order_by("first_date")
+        .values_list("problem", "first_date")
+    )
+
+
+def nth_or_none(elements, position):
+    """Element in some position (from 1), None if there are not enough elements"""
+    return elements[position - 1] if len(elements) >= position else None
+
+
 def default_json_lang():
     """Default values for name and description attributes in AchievementDefinition"""
     return {settings.LANGUAGE_CODE: ""}
@@ -772,7 +672,17 @@ class AchievementDefinition(models.Model):
         return self.get_name()
 
     def check_and_save(self, user):
-        """Raise a NotImplementedError, declared function for its children"""
+        """If the user deserves the achievement and does not have it, saves it and returns True"""
+        if self.check_user(user):
+            return False
+        date = self.date_deserved(user)
+        if date is None:
+            return False
+        ObtainedAchievement.objects.create(user=user, obtained_date=date, achievement_definition=self)
+        return True
+
+    def date_deserved(self, user):
+        """Date when the user met the conditions of the achievement, None if they are not met"""
         raise NotImplementedError
 
     def check_user(self, usr):
@@ -826,27 +736,9 @@ class NumSolvedAchievementDefinition(AchievementDefinition, models.Model):
 
         verbose_name_plural = "AchievementDef_NumSolved"
 
-    def check_and_save(self, user):
-        """Determine if a user qualifies for an achievement; if they do, save it."""
-        if not self.check_user(user):
-            corrects = Submission.objects.filter(verdict_code=VerdictCode.AC, user=user).distinct("problem").count()
-            if corrects >= self.num_problems:
-                # First submission of each solved Problem that user have VerdictCode.AC. Ordered by 'creation_date'
-                # List of dictionaries {'problem': problem pk, 'first_ac_submission': date first AC)
-                first_ac_submissions = (
-                    Submission.objects.filter(verdict_code=VerdictCode.AC, user=user)
-                    .values("problem")
-                    .annotate(first_ac_submission=Min("creation_date"))
-                    .order_by("first_ac_submission")
-                )
-                new_achievement = ObtainedAchievement(
-                    user=user,
-                    obtained_date=first_ac_submissions[self.num_problems - 1]["first_ac_submission"],
-                    achievement_definition=self,
-                )
-                new_achievement.save()
-                return True
-        return False
+    def date_deserved(self, user):
+        dates = [date for _, date in first_submissions(user, verdict_code=VerdictCode.AC)]
+        return nth_or_none(dates, self.num_problems)
 
 
 class PodiumAchievementDefinition(AchievementDefinition, models.Model):
@@ -860,32 +752,16 @@ class PodiumAchievementDefinition(AchievementDefinition, models.Model):
 
         verbose_name_plural = "AchievementDef_Podium"
 
-    def check_and_save(self, user):
-        """Return if a user is deserving for get an achievement, if it is, save that"""
-        if not self.check_user(user):
-            # First submission of each solved Problem that user have VerdictCode.AC. Ordered by 'creation_date'
-            # List of dictionaries {'problem': problem pk, 'first_ac_submission': date first AC)
-            first_ac_submissions = (
-                Submission.objects.filter(verdict_code=VerdictCode.AC, user=user)
-                .values("problem")
-                .annotate(first_ac_submission=Min("creation_date"))
-                .order_by("first_ac_submission")
-            )
-            total = 0
-            if len(first_ac_submissions) >= self.num_problems:
-                for sub in first_ac_submissions:
-                    user_pos = Problem.solved_position_problem_user(sub["problem"], user)
-                    if user_pos is not None and user_pos <= self.position:
-                        total = total + 1
-                        if total >= self.num_problems:
-                            new_achievement = ObtainedAchievement(
-                                user=user,
-                                obtained_date=sub["first_ac_submission"],
-                                achievement_definition=self,
-                            )
-                            new_achievement.save()
-                            return True
-        return False
+    def date_deserved(self, user):
+        solved = first_submissions(user, verdict_code=VerdictCode.AC)
+        if len(solved) < self.num_problems:
+            return None  # Avoids computing the positions
+        dates = []
+        for problem, date in solved:
+            position = Problem.solved_position_problem_user(problem, user)
+            if position is not None and position <= self.position:
+                dates.append(date)
+        return nth_or_none(dates, self.num_problems)
 
 
 class NumSolvedCollectionAchievementDefinition(AchievementDefinition, models.Model):
@@ -899,34 +775,9 @@ class NumSolvedCollectionAchievementDefinition(AchievementDefinition, models.Mod
 
         verbose_name_plural = "AchievementDef_NumSolvedCollection"
 
-    def check_and_save(self, user):
-        """Return if a user is deserving for get an achievement, if it is, save that"""
-        if not self.check_user(user):
-            corrects = (
-                Submission.objects.filter(verdict_code=VerdictCode.AC, user=user, problem__collection=self.collection)
-                .distinct("problem")
-                .count()
-            )
-            if corrects >= self.num_problems:
-                # First submission of each solved Problem in the collection that user have VerdictCode.AC, ordered
-                # by 'creation_date'
-                # List of dictionaries {'problem': problem pk, 'first_ac_submission': date first AC)
-                first_ac_submissions = (
-                    Submission.objects.filter(
-                        verdict_code=VerdictCode.AC, user=user, problem__collection=self.collection
-                    )
-                    .values("problem")
-                    .annotate(first_ac_submission=Min("creation_date"))
-                    .order_by("first_ac_submission")
-                )
-                new_achievement = ObtainedAchievement(
-                    user=user,
-                    obtained_date=first_ac_submissions[self.num_problems - 1]["first_ac_submission"],
-                    achievement_definition=self,
-                )
-                new_achievement.save()
-                return True
-        return False
+    def date_deserved(self, user):
+        solved = first_submissions(user, verdict_code=VerdictCode.AC, problem__collection=self.collection)
+        return nth_or_none([date for _, date in solved], self.num_problems)
 
 
 class NumSolvedTypeAchievementDefinition(AchievementDefinition, models.Model):
@@ -945,33 +796,11 @@ class NumSolvedTypeAchievementDefinition(AchievementDefinition, models.Model):
 
         verbose_name_plural = "AchievementDef_NumSolvedType"
 
-    def check_and_save(self, user):
-        """Return if a user is deserving for get an achievement, if it is, save that"""
-        if not self.check_user(user):
-            count = 0
-            # First submission of each solved Problem that user have VerdictCode.AC, ordered by 'creation_date'
-            # List of dictionaries {'problem': problem pk, 'first_ac_submission': date first AC)
-            first_ac_submissions = (
-                Submission.objects.filter(verdict_code=VerdictCode.AC, user=user)
-                .values("problem")
-                .annotate(first_ac_submission=Min("creation_date"))
-                .order_by("first_ac_submission")
-            )
-
-            for sub in first_ac_submissions:
-                # TODO: improve N+1 queries because of the detection of the problem subclass
-                problem = Problem.objects.filter(pk=sub["problem"]).select_subclasses()
-                if problem[0].problem_type().name == self.problem_type:
-                    count += 1
-                    if count >= self.num_problems:
-                        new_achievement = ObtainedAchievement(
-                            user=user,
-                            obtained_date=sub["first_ac_submission"],
-                            achievement_definition=self,
-                        )
-                        new_achievement.save()
-                        return True
-        return False
+    def date_deserved(self, user):
+        solved = first_submissions(user, verdict_code=VerdictCode.AC)
+        problems = Problem.objects.filter(pk__in=[problem for problem, _ in solved]).select_subclasses()
+        valid = {problem.pk for problem in problems if problem.problem_type().name == self.problem_type}
+        return nth_or_none([date for problem, date in solved if problem in valid], self.num_problems)
 
 
 class NumSubmissionsProblemsAchievementDefinition(AchievementDefinition, models.Model):
@@ -985,34 +814,13 @@ class NumSubmissionsProblemsAchievementDefinition(AchievementDefinition, models.
 
         verbose_name_plural = "AchievementDef_NumSubmissions"
 
-    def check_and_save(self, user):
-        """Return if a user is deserving for get an achievement, if it is, save that"""
-        if not self.check_user(user):
-            total_submissions = Submission.objects.filter(user=user).count()
-            if total_submissions >= self.num_submissions:
-                total_prob = Submission.objects.filter(user=user).distinct("problem").count()
-                if total_prob >= self.num_problems:
-                    # First submission (any) of each Problem that user have VerdictCode.AC, ordered by 'creation_date'
-                    # List of dictionaries {'problem': problem pk, 'first_ac_submission': date first AC)
-                    date_xth_submission = (
-                        Submission.objects.filter(user=user)
-                        .order_by("creation_date")[self.num_submissions - 1]
-                        .creation_date
-                    )
-                    date_yth_problem = (
-                        Submission.objects.filter(user=user)
-                        .values("problem")
-                        .annotate(first_submission=Min("creation_date"))
-                        .order_by("first_submission")
-                    )[self.num_problems - 1]["first_submission"]
-                    achievement_date = max(date_xth_submission, date_yth_problem)
-                    # The most recent date of xth submission and yht problem
-                    new_achievement = ObtainedAchievement(
-                        user=user, obtained_date=achievement_date, achievement_definition=self
-                    )
-                    new_achievement.save()
-                    return True
-        return False
+    def date_deserved(self, user):
+        submissions = Submission.objects.filter(user=user).order_by("creation_date")
+        submission_date = nth_or_none(submissions.values_list("creation_date", flat=True), self.num_submissions)
+        problem_date = nth_or_none([date for _, date in first_submissions(user)], self.num_problems)
+        if submission_date is None or problem_date is None:
+            return None
+        return max(submission_date, problem_date)  # When both conditions were met
 
 
 class Hint(models.Model):

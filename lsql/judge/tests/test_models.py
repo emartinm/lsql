@@ -357,6 +357,7 @@ class ModelsTest(TestCase):
         self.assertRaises(NotImplementedError, problem.template)
         self.assertRaises(NotImplementedError, problem.judge, "", None)
         self.assertRaises(NotImplementedError, problem.problem_type)
+        self.assertRaises(NotImplementedError, problem.solve, None)
 
     def test_num_statements(self):
         """Incorrect number of statements must raise a ValidationError"""

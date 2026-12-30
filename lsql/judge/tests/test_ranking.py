@@ -238,13 +238,13 @@ class RankingTest(TestCase):
         self.assertEqual(ObtainedAchievement.objects.filter(user=user_michu).count(), 5)
 
     def test_not_implemented_raise_achievements(self):
-        """Test if check_and_save of AchievementDefinition raise a NotImplementedError"""
+        """Test if date_deserved of AchievementDefinition raise a NotImplementedError"""
         client = Client()
         user = create_user("passwordmichu", "michu")
         client.login(username="michu", password="passwordmichu")  # nosec B106
         achievement_definition = AchievementDefinition(name={"es": "nombre"}, description={"es": "descripcion"})
         with self.assertRaises(NotImplementedError):
-            achievement_definition.check_and_save(user)
+            achievement_definition.date_deserved(user)
 
     def test_obtained_achievements_date(self):
         """Test if the dates of the obtained achievements are correct"""

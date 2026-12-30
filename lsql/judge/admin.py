@@ -27,30 +27,8 @@ from .models import (
 )
 
 
-class SelectProblemAdmin(admin.ModelAdmin):
-    """Model for SelectProblem, hides author when editing because the current user will be used"""
-
-    fieldsets = [
-        ("ZIP file (if present, it will overwrite the rest of fields)", {"fields": ["zipfile"]}),
-        (
-            "Basic Information",
-            {
-                "fields": [
-                    "language",
-                    "title_md",
-                    "text_md",
-                    "min_stmt",
-                    "max_stmt",
-                    "collection",
-                    "position",
-                    "check_order",
-                ]
-            },
-        ),
-        ("SQL", {"fields": ["create_sql", "insert_sql", "solution"]}),
-    ]
-    list_display = ("pk", "title_md", "creation_date", "collection", "author")
-    list_filter = ["collection", "creation_date"]
+class AuthorAdmin(admin.ModelAdmin):
+    """Model that hides the author when editing because the current user will be used"""
 
     def save_model(self, request, obj, form, change):
         """When saving the collection using the admin interface, set the author to the current user
@@ -61,180 +39,50 @@ class SelectProblemAdmin(admin.ModelAdmin):
         super().save_model(request, obj, form, change)
 
 
-class DMLProblemAdmin(admin.ModelAdmin):
-    """Model for DMLProblem, hides author when editing because the current user will be used"""
+class ProblemAdmin(AuthorAdmin):
+    """Common configuration of all the types of problems. Each one defines its fields with SQL code"""
 
-    fieldsets = [
-        ("ZIP file (if present, it will overwrite the rest of fields)", {"fields": ["zipfile"]}),
-        (
-            "Basic Information",
-            {
-                "fields": [
-                    "language",
-                    "title_md",
-                    "text_md",
-                    "min_stmt",
-                    "max_stmt",
-                    "collection",
-                    "position",
-                    "check_order",
-                ]
-            },
-        ),
-        ("SQL", {"fields": ["create_sql", "insert_sql", "solution"]}),
-    ]
+    sql_fields = ["solution"]
     list_display = ("pk", "title_md", "creation_date", "collection", "author")
     list_filter = ["collection", "creation_date"]
 
-    def save_model(self, request, obj, form, change):
-        """When saving the collection using the admin interface, set the author to the current user
-        if it is not already set
-        """
-        if obj.author is None:
-            obj.author = request.user
-        super().save_model(request, obj, form, change)
+    def get_fieldsets(self, request, obj=None):
+        basic = ["language", "title_md", "text_md", "min_stmt", "max_stmt", "collection", "position", "check_order"]
+        return [
+            ("ZIP file (if present, it will overwrite the rest of fields)", {"fields": ["zipfile"]}),
+            ("Basic Information", {"fields": basic}),
+            ("SQL", {"fields": ["create_sql", "insert_sql", *self.sql_fields]}),
+        ]
 
 
-class FunctionProblemAdmin(admin.ModelAdmin):
-    """Model for FunctionProblem, hides author when editing because the current user will be used"""
+class FunctionProblemAdmin(ProblemAdmin):
+    """Model for FunctionProblem"""
 
-    fieldsets = [
-        ("ZIP file (if present, it will overwrite the rest of fields)", {"fields": ["zipfile"]}),
-        (
-            "Basic Information",
-            {
-                "fields": [
-                    "language",
-                    "title_md",
-                    "text_md",
-                    "min_stmt",
-                    "max_stmt",
-                    "collection",
-                    "position",
-                    "check_order",
-                ]
-            },
-        ),
-        ("SQL", {"fields": ["create_sql", "insert_sql", "solution", "calls"]}),
-    ]
-    list_display = ("pk", "title_md", "creation_date", "collection", "author")
-    list_filter = ["collection", "creation_date"]
+    sql_fields = ["solution", "calls"]
     form = forms.FunctionProblemAdminForm
 
-    def save_model(self, request, obj, form, change):
-        """When saving the collection using the admin interface, set the author to the current user
-        if it is not already set
-        """
-        if obj.author is None:
-            obj.author = request.user
-        super().save_model(request, obj, form, change)
 
+class ProcProblemAdmin(ProblemAdmin):
+    """Model for ProcProblem"""
 
-class ProcProblemAdmin(admin.ModelAdmin):
-    """Model for ProcProblem, hides author when editing because the current user will be used"""
-
-    fieldsets = [
-        ("ZIP file (if present, it will overwrite the rest of fields)", {"fields": ["zipfile"]}),
-        (
-            "Basic Information",
-            {
-                "fields": [
-                    "language",
-                    "title_md",
-                    "text_md",
-                    "min_stmt",
-                    "max_stmt",
-                    "collection",
-                    "position",
-                    "check_order",
-                ]
-            },
-        ),
-        ("SQL", {"fields": ["create_sql", "insert_sql", "solution", "proc_call"]}),
-    ]
-    list_display = ("pk", "title_md", "creation_date", "collection", "author")
-    list_filter = ["collection", "creation_date"]
+    sql_fields = ["solution", "proc_call"]
     form = forms.ProcProblemAdminForm
 
-    def save_model(self, request, obj, form, change):
-        """When saving the collection using the admin interface, set the author to the current user
-        if it is not already set
-        """
-        if obj.author is None:
-            obj.author = request.user
-        super().save_model(request, obj, form, change)
 
+class TriggerProblemAdmin(ProblemAdmin):
+    """Model for TriggerProblem"""
 
-class TriggerProblemAdmin(admin.ModelAdmin):
-    """Model for TriggerProblem, hides author when editing because the current user will be used"""
-
-    fieldsets = [
-        ("ZIP file (if present, it will overwrite the rest of fields)", {"fields": ["zipfile"]}),
-        (
-            "Basic Information",
-            {
-                "fields": [
-                    "language",
-                    "title_md",
-                    "text_md",
-                    "min_stmt",
-                    "max_stmt",
-                    "collection",
-                    "position",
-                    "check_order",
-                ]
-            },
-        ),
-        ("SQL", {"fields": ["create_sql", "insert_sql", "solution", "tests"]}),
-    ]
-    list_display = ("pk", "title_md", "creation_date", "collection", "author")
-    list_filter = ["collection", "creation_date"]
+    sql_fields = ["solution", "tests"]
     form = forms.TriggerProblemAdminForm
 
-    def save_model(self, request, obj, form, change):
-        """When saving the collection using the admin interface, set the author to the current user
-        if it is not already set
-        """
-        if obj.author is None:
-            obj.author = request.user
-        super().save_model(request, obj, form, change)
+
+class DiscriminantProblemAdmin(ProblemAdmin):
+    """Model for DiscriminantProblem"""
+
+    sql_fields = ["correct_query", "incorrect_query"]
 
 
-class DiscriminantProblemAdmin(admin.ModelAdmin):
-    """Model for FunctionProblem, hides author when editing because the current user will be used"""
-
-    fieldsets = [
-        ("ZIP file (if present, it will overwrite the rest of fields)", {"fields": ["zipfile"]}),
-        (
-            "Basic Information",
-            {
-                "fields": [
-                    "language",
-                    "title_md",
-                    "text_md",
-                    "min_stmt",
-                    "max_stmt",
-                    "collection",
-                    "position",
-                    "check_order",
-                ]
-            },
-        ),
-        ("SQL", {"fields": ["create_sql", "insert_sql", "correct_query", "incorrect_query"]}),
-    ]
-    list_display = ("pk", "title_md", "creation_date", "collection", "author")
-    list_filter = ["collection", "creation_date"]
-
-    def save_model(self, request, obj, form, change):
-        """When saving the collection using the admin interface, set the author to the current user
-        if it is not already set
-        """
-        if obj.author is None:
-            obj.author = request.user
-        super().save_model(request, obj, form, change)
-
-
-class CollectionAdmin(admin.ModelAdmin):
+class CollectionAdmin(AuthorAdmin):
     """Model for Collection, hides author when editing because the current user will be used"""
 
     # define get_fieldsets(self, request, obj=None) to have a dynamic behavior
@@ -248,31 +96,12 @@ class CollectionAdmin(admin.ModelAdmin):
     list_display = ("pk", "name_md", "creation_date", "author", "visible")
     list_filter = ["creation_date"]
 
-    def save_model(self, request, obj, form, change):
-        """When saving the collection using the admin interface, set the author to the current user
-        if it is not already set
-        """
-        if obj.author is None:
-            obj.author = request.user
-        super().save_model(request, obj, form, change)
-
 
 class SubmissionAdmin(admin.ModelAdmin):
     """Model for Submission"""
 
     list_display = ("pk", "user", "problem", "verdict_code", "creation_date")
     list_filter = ["creation_date", "verdict_code", "user"]
-
-
-# class ProblemAdmin(admin.ModelAdmin):
-#     """Model for Problem"""
-#     list_display = ('title_md', 'creation_date', 'collection')
-#     list_filter = ['collection', 'creation_date']
-
-
-# class AchievementsAdmin(admin.ModelAdmin):
-#     """Model for Achievements"""
-#     list_display = ('name', 'description')
 
 
 class NumSolvedCollectionAchievementDefinitionAdmin(admin.ModelAdmin):
@@ -329,14 +158,12 @@ class UsedHintAdmin(admin.ModelAdmin):
 
 
 admin.site.register(Collection, CollectionAdmin)
-# admin.site.register(Problem, ProblemAdmin)
-admin.site.register(SelectProblem, SelectProblemAdmin)
-admin.site.register(DMLProblem, DMLProblemAdmin)
+admin.site.register(SelectProblem, ProblemAdmin)
+admin.site.register(DMLProblem, ProblemAdmin)
 admin.site.register(FunctionProblem, FunctionProblemAdmin)
 admin.site.register(ProcProblem, ProcProblemAdmin)
 admin.site.register(TriggerProblem, TriggerProblemAdmin)
 admin.site.register(Submission, SubmissionAdmin)
-# admin.site.register(AchievementDefinition, AchievementsAdmin)
 admin.site.register(NumSolvedCollectionAchievementDefinition, NumSolvedCollectionAchievementDefinitionAdmin)
 admin.site.register(PodiumAchievementDefinition, PodiumAchievementDefinitionAdmin)
 admin.site.register(NumSolvedAchievementDefinition, NumSolvedAchievementDefinitionAdmin)

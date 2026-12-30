@@ -13,42 +13,17 @@ from django.conf import settings
 from .exceptions import ZipFileParsingException
 from .types import ProblemType
 
-__MAX_INT = 2**31
-__MIN_INT = -(2**31)
 __JSON_NAME = "problem.json"
-__SELECT_PROBLEM_FILES = {"create.sql", "insert.sql", "problem.json", "solution.sql", "text.md"}
-__DML_PROBLEM_FILES = {"create.sql", "insert.sql", "problem.json", "solution.sql", "text.md"}
-__FUNCTION_PROBLEM_FILES = {
-    "create.sql",
-    "insert.sql",
-    "problem.json",
-    "solution.sql",
-    "text.md",
-    "tests.sql",
-}
-__PROC_PROBLEM_FILES = {
-    "create.sql",
-    "insert.sql",
-    "problem.json",
-    "solution.sql",
-    "text.md",
-    "tests.sql",
-}
-__TRIGGER_PROBLEM_FILES = {
-    "create.sql",
-    "insert.sql",
-    "problem.json",
-    "solution.sql",
-    "text.md",
-    "tests.sql",
-}
-__DISCRIMINANT_PROBLEM_FILES = {
-    "create.sql",
-    "insert.sql",
-    "problem.json",
-    "text.md",
-    "incorrect_query.sql",
-    "correct_query.sql",
+# Files that every ZIP must contain, and attribute of the problem that stores their content
+__COMMON_FILES = {"text.md": "text_md", "create.sql": "create_sql", "insert.sql": "insert_sql"}
+# Additional files of each type of problem
+__TYPE_FILES = {
+    ProblemType.SELECT: {"solution.sql": "solution"},
+    ProblemType.DML: {"solution.sql": "solution"},
+    ProblemType.FUNCTION: {"solution.sql": "solution", "tests.sql": "calls"},
+    ProblemType.PROC: {"solution.sql": "solution", "tests.sql": "proc_call"},
+    ProblemType.TRIGGER: {"solution.sql": "solution", "tests.sql": "tests"},
+    ProblemType.DISC: {"incorrect_query.sql": "incorrect_query", "correct_query.sql": "correct_query"},
 }
 
 
@@ -127,21 +102,30 @@ def extract_hints_from_file(problem, zfile):
     problem.hints_info = hints
 
 
-def load_select_problem(problem, file) -> None:
+def valid_num_statements(problem):
+    """Whether the range of statements is valid for the type of problem"""
+    if problem.problem_type() == ProblemType.SELECT:
+        return problem.min_stmt == problem.max_stmt == 1
+    if problem.problem_type() in (ProblemType.DML, ProblemType.DISC):
+        return 0 < problem.min_stmt <= problem.max_stmt
+    return True  # The number of statements is not used
+
+
+def load_problem(problem, file):
     """
     Load the problem information from a ZIP file and updates the attributes of 'problem'
-    :param problem: SelectProblem to update
+    :param problem: Problem of any type to update
     :param file: ZipFile previously opened and with a JSON File
     :return: None or raise ZipFileParsingException if there is any problem
     """
     state = "Checking file existence"
     try:
-        problem_json = extract_json(file, problem.problem_type())
+        problem_type = problem.problem_type()
+        problem_json = extract_json(file, problem_type)
         with ZipFile(file) as zfile:
-            if not __SELECT_PROBLEM_FILES <= set(zfile.namelist()):
-                raise ZipFileParsingException(
-                    f"SelectProblem ZIP file must contain the following files: {__SELECT_PROBLEM_FILES}"
-                )
+            files = __COMMON_FILES | __TYPE_FILES[problem_type]
+            if not files.keys() <= set(zfile.namelist()):
+                raise ZipFileParsingException(f"ZIP file must contain the following files: {[__JSON_NAME, *files]}")
 
             state = "Reading JSON file"
             problem.title_md = problem_json.get("title", "")
@@ -149,307 +133,15 @@ def load_select_problem(problem, file) -> None:
             problem.min_stmt = int(problem_json.get("min_stmt", "1"))
             problem.max_stmt = int(problem_json.get("max_stmt", "1"))
             problem.position = int(problem_json["position"])
-            problem.check_order = bool(problem_json.get("check_order"))  # None will be converted to False
-            if not problem.title_md or problem.min_stmt != 1 or problem.max_stmt != 1:
+            if problem_type in (ProblemType.SELECT, ProblemType.DISC):
+                problem.check_order = bool(problem_json.get("check_order"))  # None will be converted to False
+            if not problem.title_md or not valid_num_statements(problem):
                 raise ZipFileParsingException('Invalid value in JSON file: "title", "min_stmt" or "max_stmt"')
 
-            state = "Reading text.md file"
-            with zfile.open("text.md", "r") as text_file:
-                problem.text_md = text_file.read().decode(encoding="utf-8-sig")
-
-            state = "Reading create.sql file"
-            with zfile.open("create.sql", "r") as create_file:
-                create_str = create_file.read().decode(encoding="utf-8-sig")
-                problem.create_sql = create_str
-
-            state = "Reading insert.sql file"
-            with zfile.open("insert.sql", "r") as insert_file:
-                insert_str = insert_file.read().decode(encoding="utf-8-sig")
-                problem.insert_sql = insert_str
-
-            state = "Reading solution.sql file"
-            with zfile.open("solution.sql", "r") as solution_file:
-                problem.solution = solution_file.read().decode(encoding="utf-8-sig")
-
-            if "hints.md" in zfile.namelist():
-                state = "Reading hints.md file"
-                extract_hints_from_file(problem, zfile)
-    except ZipFileParsingException:
-        raise
-    except Exception as excp:
-        raise ZipFileParsingException(f"{state}: {type(excp)} - {excp}") from excp
-
-
-def load_dml_problem(problem, file):
-    """
-    Load the problem information from a ZIP file and updates the attributes of 'problem'
-    :param problem: DMLProblem to update
-    :param file: ZipFile previoulsy opened and with a JSON File
-    :return: None or raise ZipFileParsingException if there is any problem
-    """
-    state = "Checking file existence"
-    try:
-        problem_json = extract_json(file, problem.problem_type())
-        with ZipFile(file) as zfile:
-            if not __DML_PROBLEM_FILES <= set(zfile.namelist()):
-                raise ZipFileParsingException(f"ZIP file must contain the following files: {__DML_PROBLEM_FILES}")
-
-            state = "Reading JSON file"
-            problem.title_md = problem_json.get("title", "")
-            problem.language = get_language_from_json(problem_json)
-            problem.min_stmt = int(problem_json.get("min_stmt", "1"))
-            problem.max_stmt = int(problem_json.get("max_stmt", "1"))
-            problem.position = int(problem_json["position"])
-            if (
-                not problem.title_md
-                or problem.min_stmt <= 0
-                or problem.max_stmt <= 0
-                or problem.min_stmt > problem.max_stmt
-            ):
-                raise ZipFileParsingException('Invalid value in JSON file: "title", "min_stmt" or "max_stmt"')
-
-            state = "Reading text.md file"
-            with zfile.open("text.md", "r") as text_file:
-                problem.text_md = text_file.read().decode(encoding="utf-8-sig")
-
-            state = "Reading create.sql file"
-            with zfile.open("create.sql", "r") as create_file:
-                create_str = create_file.read().decode(encoding="utf-8-sig")
-                problem.create_sql = create_str
-
-            state = "Reading insert.sql file"
-            with zfile.open("insert.sql", "r") as insert_file:
-                insert_str = insert_file.read().decode(encoding="utf-8-sig")
-                problem.insert_sql = insert_str
-
-            state = "Reading solution.sql file"
-            with zfile.open("solution.sql", "r") as solution_file:
-                problem.solution = solution_file.read().decode(encoding="utf-8-sig")
-
-            if "hints.md" in zfile.namelist():
-                state = "Reading hints.md file"
-                extract_hints_from_file(problem, zfile)
-    except ZipFileParsingException:
-        raise
-    except Exception as excp:
-        raise ZipFileParsingException(f"{state}: {type(excp)} - {excp}") from excp
-
-
-def load_function_problem(problem, file):
-    """
-    Load the problem information from a ZIP file and updates the attributes of 'problem'
-    :param problem: DMLProblem to update
-    :param file: ZipFile previoulsy opened and with a JSON File
-    :return: None or raise ZipFileParsingException if there is any problem
-    """
-    state = "Checking file existence"
-    try:
-        problem_json = extract_json(file, problem.problem_type())
-        with ZipFile(file) as zfile:
-            if not __FUNCTION_PROBLEM_FILES <= set(zfile.namelist()):
-                raise ZipFileParsingException(f"ZIP file must contain the following files: {__FUNCTION_PROBLEM_FILES}")
-
-            state = "Reading JSON file"
-            problem.title_md = problem_json.get("title", "")
-            problem.language = get_language_from_json(problem_json)
-            problem.min_stmt = int(problem_json.get("min_stmt", "1"))
-            problem.max_stmt = int(problem_json.get("max_stmt", "1"))
-            problem.position = int(problem_json["position"])
-
-            if not problem.title_md:
-                raise ZipFileParsingException('Invalid value in JSON file: "title"')
-
-            state = "Reading text.md file"
-            with zfile.open("text.md", "r") as text_file:
-                problem.text_md = text_file.read().decode(encoding="utf-8-sig")
-
-            state = "Reading create.sql file"
-            with zfile.open("create.sql", "r") as create_file:
-                create_str = create_file.read().decode(encoding="utf-8-sig")
-                problem.create_sql = create_str
-
-            state = "Reading insert.sql file"
-            with zfile.open("insert.sql", "r") as insert_file:
-                insert_str = insert_file.read().decode(encoding="utf-8-sig")
-                problem.insert_sql = insert_str
-
-            state = "Reading solution.sql file"
-            with zfile.open("solution.sql", "r") as solution_file:
-                problem.solution = solution_file.read().decode(encoding="utf-8-sig")
-
-            state = "Leyendo fichero tests.sql"
-            with zfile.open("tests.sql", "r") as tests_file:
-                problem.calls = tests_file.read().decode(encoding="utf-8-sig")
-
-            if "hints.md" in zfile.namelist():
-                state = "Reading hints.md file"
-                extract_hints_from_file(problem, zfile)
-    except ZipFileParsingException:
-        raise
-    except Exception as excp:
-        raise ZipFileParsingException(f"{state}: {type(excp)} - {excp}") from None
-
-
-def load_proc_problem(problem, file):
-    """
-    Load the problem information from a ZIP file and updates the attributes of 'problem'
-    :param problem: DMLProblem to update
-    :param file: ZipFile previoulsy opened and with a JSON File
-    :return: None or raise ZipFileParsingException if there is any problem
-    """
-    state = "Checking file existence"
-    try:
-        problem_json = extract_json(file, problem.problem_type())
-        with ZipFile(file) as zfile:
-            if not __PROC_PROBLEM_FILES <= set(zfile.namelist()):
-                raise ZipFileParsingException(f"ZIP file must contain the following files: {__PROC_PROBLEM_FILES}")
-
-            state = "Reading JSON file"
-            problem.title_md = problem_json.get("title", "")
-            problem.language = get_language_from_json(problem_json)
-            problem.min_stmt = int(problem_json.get("min_stmt", "1"))
-            problem.max_stmt = int(problem_json.get("max_stmt", "1"))
-            problem.position = int(problem_json["position"])
-            if not problem.title_md:
-                raise ZipFileParsingException('Invalid value in JSON file: "title"')
-
-            state = "Reading text.md file"
-            with zfile.open("text.md", "r") as text_file:
-                problem.text_md = text_file.read().decode(encoding="utf-8-sig")
-
-            state = "Reading create.sql file"
-            with zfile.open("create.sql", "r") as create_file:
-                create_str = create_file.read().decode(encoding="utf-8-sig")
-                problem.create_sql = create_str
-
-            state = "Reading insert.sql file"
-            with zfile.open("insert.sql", "r") as insert_file:
-                insert_str = insert_file.read().decode(encoding="utf-8-sig")
-                problem.insert_sql = insert_str
-
-            state = "Reading solution.sql file"
-            with zfile.open("solution.sql", "r") as solution_file:
-                problem.solution = solution_file.read().decode(encoding="utf-8-sig")
-
-            state = "Leyendo fichero tests.sql"
-            with zfile.open("tests.sql", "r") as tests_file:
-                problem.proc_call = tests_file.read().decode(encoding="utf-8-sig").strip()
-
-            if "hints.md" in zfile.namelist():
-                state = "Reading hints.md file"
-                extract_hints_from_file(problem, zfile)
-    except ZipFileParsingException:
-        raise
-    except Exception as excp:
-        raise ZipFileParsingException(f"{state}: {type(excp)} - {excp}") from excp
-
-
-def load_trigger_problem(problem, file):
-    """
-    Load the problem information from a ZIP file and updates the attributes of 'problem'
-    :param problem: DMLProblem to update
-    :param file: ZipFile previoulsy opened and with a JSON File
-    :return: None or raise ZipFileParsingException if there is any problem
-    """
-    state = "Checking file existence"
-    try:
-        problem_json = extract_json(file, problem.problem_type())
-        with ZipFile(file) as zfile:
-            if not __TRIGGER_PROBLEM_FILES <= set(zfile.namelist()):
-                raise ZipFileParsingException(f"ZIP file must contain the following files: {__TRIGGER_PROBLEM_FILES}")
-
-            state = "Reading JSON file"
-            problem.title_md = problem_json.get("title", "")
-            problem.language = get_language_from_json(problem_json)
-            problem.min_stmt = int(problem_json.get("min_stmt", "1"))
-            problem.max_stmt = int(problem_json.get("max_stmt", "1"))
-            problem.position = int(problem_json["position"])
-            if not problem.title_md:
-                raise ZipFileParsingException('Invalid values in JSON file: "title"')
-
-            state = "Reading text.md file"
-            with zfile.open("text.md", "r") as text_file:
-                problem.text_md = text_file.read().decode(encoding="utf-8-sig")
-
-            state = "Reading create.sql file"
-            with zfile.open("create.sql", "r") as create_file:
-                create_str = create_file.read().decode(encoding="utf-8-sig")
-                problem.create_sql = create_str
-
-            state = "Reading insert.sql file"
-            with zfile.open("insert.sql", "r") as insert_file:
-                insert_str = insert_file.read().decode(encoding="utf-8-sig")
-                problem.insert_sql = insert_str
-
-            state = "Reading solution.sql file"
-            with zfile.open("solution.sql", "r") as solution_file:
-                problem.solution = solution_file.read().decode(encoding="utf-8-sig")
-
-            state = "Leyendo fichero tests.sql"
-            with zfile.open("tests.sql", "r") as tests_file:
-                problem.tests = tests_file.read().decode(encoding="utf-8-sig").strip()
-
-            if "hints.md" in zfile.namelist():
-                state = "Reading hints.md file"
-                extract_hints_from_file(problem, zfile)
-    except ZipFileParsingException:
-        raise
-    except Exception as excp:
-        raise ZipFileParsingException(f"{state}: {type(excp)} - {excp}") from excp
-
-
-def load_discriminant_problem(problem, file):
-    """
-    Load the problem information from a ZIP file and updates the attributes of 'problem'
-    :param problem: DiscriminantProblem to update
-    :param file: ZipFile previoulsy opened and with a JSON File
-    :return: None or raise ZipFileParsingException if there is any problem
-    """
-    state = "Checking file existence"
-    try:
-        problem_json = extract_json(file, problem.problem_type())
-        with ZipFile(file) as zfile:
-            if not __DISCRIMINANT_PROBLEM_FILES <= set(zfile.namelist()):
-                raise ZipFileParsingException(
-                    f"ZIP file must contain the following files: {__DISCRIMINANT_PROBLEM_FILES}"
-                )
-
-            state = "Reading JSON file"
-            problem.title_md = problem_json.get("title", "")
-            problem.language = get_language_from_json(problem_json)
-            problem.min_stmt = int(problem_json.get("min_stmt", "1"))
-            problem.max_stmt = int(problem_json.get("max_stmt", "1"))
-            problem.position = int(problem_json["position"])
-            problem.check_order = bool(problem_json.get("check_order"))  # None will be converted to False
-            if (
-                not problem.title_md
-                or problem.min_stmt <= 0
-                or problem.max_stmt <= 0
-                or problem.min_stmt > problem.max_stmt
-            ):
-                raise ZipFileParsingException('Invalid value in JSON file: "title", "min_stmt" or "max_stmt"')
-
-            state = "Reading text.md file"
-            with zfile.open("text.md", "r") as text_file:
-                problem.text_md = text_file.read().decode(encoding="utf-8-sig")
-
-            state = "Reading create.sql file"
-            with zfile.open("create.sql", "r") as create_file:
-                create_str = create_file.read().decode(encoding="utf-8-sig")
-                problem.create_sql = create_str
-
-            state = "Reading insert.sql file"
-            with zfile.open("insert.sql", "r") as insert_file:
-                insert_str = insert_file.read().decode(encoding="utf-8-sig")
-                problem.insert_sql = insert_str
-
-            state = "Reading incorrect_query.sql file"
-            with zfile.open("incorrect_query.sql", "r") as incorrect_file:
-                problem.incorrect_query = incorrect_file.read().decode(encoding="utf-8-sig")
-
-            state = "Reading correct_query.sql file"
-            with zfile.open("correct_query.sql", "r") as correct_file:
-                problem.correct_query = correct_file.read().decode(encoding="utf-8-sig")
+            for filename, attribute in files.items():
+                state = f"Reading {filename} file"
+                content = zfile.read(filename).decode(encoding="utf-8-sig")
+                setattr(problem, attribute, content.strip() if filename == "tests.sql" else content)
 
             if "hints.md" in zfile.namelist():
                 state = "Reading hints.md file"
