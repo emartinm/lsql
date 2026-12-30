@@ -1012,6 +1012,58 @@ msgid_plural "Te faltan %(num)d envíos para desbloquear la siguiente pista"
 msgstr[0] ""
 msgstr[1] ""
 
+#: judge/templates/statistics_submissions.html
+msgid "Todos los grupos"
+msgstr "All groups"
+
+#: judge/templates/statistics_submissions.html
+msgid "Todas"
+msgstr "All"
+
+#: judge/templates/statistics_submissions.html
+msgid "Envíos"
+msgstr "Submissions"
+
+#: judge/templates/statistics_submissions.html
+msgid "Envíos por problema"
+msgstr "Submissions per problem"
+
+#: judge/templates/statistics_submissions.html
+msgid "Lo intentan"
+msgstr "Tried by"
+
+#: judge/templates/statistics_submissions.html
+msgid "Lo resuelven"
+msgstr "Solved by"
+
+#: judge/templates/statistics_submissions.html
+msgid "Intentos (mediana)"
+msgstr "Attempts (median)"
+
+#: judge/templates/statistics_submissions.html
+msgid "Estudiantes con al menos un envío"
+msgstr "Students with at least one submission"
+
+#: judge/templates/statistics_submissions.html
+msgid "Estudiantes con al menos un envío correcto"
+msgstr "Students with at least one correct submission"
+
+#: judge/templates/statistics_submissions.html
+msgid "Mediana de los envíos hasta el primero correcto, entre quienes lo resuelven"
+msgstr "Median of the submissions until the first correct one, among those who solve it"
+
+#: judge/templates/statistics_submissions.html
+msgid "Mostrando {shown} de {total} problemas"
+msgstr "Showing {shown} of {total} problems"
+
+#: judge/templates/statistics_submissions.html
+msgid "Mostrar menos"
+msgstr "Show less"
+
+#: judge/templates/statistics_submissions.html
+msgid "Mostrar todos"
+msgstr "Show all"
+
 #~ msgid "Problema: "
 #~ msgstr "Problem: "
 

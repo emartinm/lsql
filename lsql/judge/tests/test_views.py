@@ -961,6 +961,45 @@ class ViewsTest(TestCase):
         response = client.get(stats_url, follow=True)
         self.assertEqual(response.redirect_chain, [(login_redirect_stats_url, 302)])
 
+    def test_statistics_filters(self):
+        """The statistics page can be filtered by group and dates, by default all the groups and the current course"""
+        client = Client()
+        stats_url = reverse("judge:statistics_submissions")
+        create_superuser("0000", username="staff")
+        client.login(username="staff", password="0000")  # nosec B106
+        problem = create_select_problem(create_collection())
+        group, other_group = create_group("Grupo A"), create_group("Grupo B")
+        create_group("Vacio")
+        ana, luis = create_user("1234", "ana"), create_user("1234", "luis")
+        group.user_set.add(ana)
+        other_group.user_set.add(luis)
+        create_submission(problem, ana, VerdictCode.AC)
+        create_submission(problem, luis, VerdictCode.WA)
+        old = create_submission(problem, luis, VerdictCode.WA)
+        Submission.objects.filter(pk=old.pk).update(creation_date=datetime(2020, 10, 5, 12).astimezone())
+
+        response = client.get(stats_url)
+        self.assertEqual(response.context["submission_count"]["all"], 2)
+        self.assertEqual(list(response.context["groups"]), [group, other_group])
+        self.assertEqual(list(response.context["participating_users"]), ["Grupo A", "Grupo B"])
+        self.assertContains(response, reverse("judge:problem", args=[problem.pk]))
+        self.assertContains(response, "1 (50 %)")
+
+        response = client.get(stats_url, {"group": group.pk})
+        self.assertEqual(response.context["submission_count"]["all"], 1)
+        self.assertEqual(list(response.context["participating_users"]), ["Grupo A"])
+        self.assertContains(response, f'<option value="{group.pk}" selected>Grupo A</option>', html=True)
+
+        # The last day is included
+        response = client.get(stats_url, {"group": "", "start": "2020-10-01", "end": "2020-10-05"})
+        self.assertEqual(response.context["submission_count"]["all"], 1)
+        self.assertContains(response, 'value="2020-10-01"')
+        self.assertContains(response, 'value="2020-10-05"')
+
+        reversed_dates = {"start": "2020-10-05", "end": "2020-10-01"}
+        for params in ({"group": 0}, {"group": 99999999}, {"start": "ayer"}, reversed_dates):
+            self.assertEqual(client.get(stats_url, params).status_code, 404)
+
     def test_last_submission_in_editor(self):
         """The editor of a problem starts with the last code submitted by the user to that problem"""
         client = Client()

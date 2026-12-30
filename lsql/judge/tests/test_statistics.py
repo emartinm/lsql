@@ -2,22 +2,27 @@
 Unit tests for the statistics methods
 """
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from math import isnan
 
 import pytz
 from django.test import TestCase
+from django.utils import timezone
 
 from judge.models import Submission
 from judge.statistics import (
+    TABLE_VERDICTS,
     participation_per_group,
+    student_submissions,
     submission_count,
     submissions_by_day,
+    submissions_per_problem,
 )
 from judge.tests.test_common import (
     create_collection,
     create_group,
     create_select_problem,
+    create_submission,
     create_superuser,
     create_user,
 )
@@ -205,3 +210,73 @@ class StatisticsTest(TestCase):
 
         days = [int(datetime(2020, 3, day, tzinfo=pytz.utc).timestamp()) * 1000 for day in (28, 29, 30)]
         self.assertEqual(submissions_by_day(), [[days[0], 1], [days[1], 2], [days[2], 1]])
+
+    def test_filtered_submissions(self):
+        """All the statistics can be restricted to a group and a period"""
+        problem = create_select_problem(create_collection())
+        group, other_group = create_group("A"), create_group("B")
+        ana, luis = create_user("0000", "ana"), create_user("0000", "luis")
+        inactive, staff = create_user("0000", "inactive"), create_superuser("0000", username="staff")
+        inactive.is_active = False
+        inactive.save()
+        group.user_set.add(ana, inactive, staff)
+        other_group.user_set.add(luis)
+        old = create_submission(problem, ana, VerdictCode.WA)
+        now = timezone.now()
+        yesterday = now - timedelta(days=1)
+        Submission.objects.filter(pk=old.pk).update(creation_date=now - timedelta(days=10))
+        recent = create_submission(problem, ana, VerdictCode.AC)
+        other = create_submission(problem, luis, VerdictCode.RE)
+        create_submission(problem, inactive, VerdictCode.AC)
+        create_submission(problem, staff, VerdictCode.AC)
+
+        self.assertCountEqual(student_submissions(), [old, recent, other])
+        self.assertCountEqual(student_submissions(group), [old, recent])
+        self.assertCountEqual(student_submissions(start=yesterday), [recent, other])
+        self.assertCountEqual(student_submissions(end=yesterday), [old])
+
+        subs = student_submissions(group, yesterday, now + timedelta(days=1))
+        self.assertCountEqual(subs, [recent])
+        self.assertEqual([count for _, count in submissions_by_day(submissions=subs)], [1])
+        self.assertEqual(submission_count(subs)["all"], 1)
+        participation = participation_per_group([group], subs)
+        self.assertEqual(list(participation), ["A"])
+        self.assertEqual(participation["A"]["total"], 1)
+
+    def test_submissions_per_problem(self):
+        """Users, verdicts and attempts of each problem, sorted by number of submissions"""
+        second = create_collection("Second")
+        second.position = 2
+        second.save()
+        solved = create_select_problem(second, "Solved")
+        first = create_collection("First")
+        unused = create_select_problem(first, "Unused")
+        unsolved = create_select_problem(first, "Unsolved")
+        ana, luis, eva = (create_user("0000", name) for name in ("ana", "luis", "eva"))
+        for problem, user, verdicts in [
+            (solved, ana, ["WA", "RE", "WA", "AC", "WA", "AC"]),  # Submissions after the first AC are not attempts
+            (solved, luis, ["AC"]),
+            (solved, eva, ["TLE"]),
+            (unsolved, ana, ["WA", "VE"]),
+        ]:
+            for verdict in verdicts:
+                create_submission(problem, user, VerdictCode(verdict))
+
+        with self.assertNumQueries(2):
+            data = submissions_per_problem(student_submissions())
+            names = [(info["problem"].title_html, info["problem"].collection.name_html) for info in data]
+        self.assertEqual([info["problem"].pk for info in data], [solved.pk, unsolved.pk, unused.pk])
+        self.assertEqual(len(names), 3)
+        self.assertEqual([info["position"] for info in data], [2, 1, 0])
+        for info, expected in zip(
+            data,
+            [
+                {"tried": 3, "solved": 2, "solved_percent": 67, "total": 8, "attempts": 2.5},
+                {"tried": 1, "solved": 0, "solved_percent": 0, "total": 2, "attempts": None},
+                {"tried": 0, "solved": 0, "solved_percent": None, "total": 0, "attempts": None},
+            ],
+            strict=True,
+        ):
+            self.assertEqual({key: info[key] for key in expected}, expected)
+        self.assertCountEqual(TABLE_VERDICTS, VerdictCode)
+        self.assertEqual(data[0]["verdicts"], [3, 3, 1, 1, 0, 0])  # AC, WA, RE, TLE, VE, IE

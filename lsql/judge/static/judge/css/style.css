@@ -178,6 +178,12 @@ pre > code.sql-code {
 }
 
 /* Chart.js takes the size of the container */
+/* More specific than the height of .progress in Bootstrap */
+.progress.solved-bar {
+    width: 80px;
+    height: 8px;
+}
+
 .chart-container {
     position: relative;
     height: 350px;

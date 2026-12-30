@@ -50,7 +50,14 @@ from .models import (
     UsedHint,
 )
 from .oracle_driver import OracleExecutor
-from .statistics import participation_per_group, submission_count, submissions_by_day
+from .statistics import (
+    TABLE_VERDICTS,
+    participation_per_group,
+    student_submissions,
+    submission_count,
+    submissions_by_day,
+    submissions_per_problem,
+)
 from .types import OracleStatusCode, ProblemType, VerdictCode
 
 # TRANSLATIONS #
@@ -82,6 +89,20 @@ def first_day_of_course(init_course: datetime) -> datetime:
     if 1 <= init_course.month < 9:
         first_day = datetime(init_course.year - 1, 9, 1).astimezone()
     return first_day
+
+
+def period_or_current_course(start, end):
+    """Datetimes that cover completely the days from 'start' to 'end'. By default, from the first day of the current
+    course until today"""
+    start = (
+        first_day_of_course(datetime.today())
+        if start is None
+        else datetime(year=start.year, month=start.month, day=start.day)
+    )
+    end = datetime.today() if end is None else end
+    # Extends 'end' to 23:59:59 to cover today's latest submissions. Otherwise, ranking is not
+    # updated until next day (as plain dates have time 00:00:00)
+    return start.astimezone(), datetime(end.year, end.month, end.day, 23, 59, 59).astimezone()
 
 
 def check_if_get_achievement(user, verdict):
@@ -169,18 +190,7 @@ def show_result(request, collection_id):
     if group not in available_groups:
         return HttpResponseForbidden("Forbidden")
 
-    # Set start and end if they were not provided
-    start = (
-        first_day_of_course(datetime.today())
-        if start is None
-        else datetime(year=start.year, month=start.month, day=start.day)
-    )
-    start = start.astimezone()
-    end = datetime.today() if end is None else end
-    # Extends 'end' to 23:59:59 to cover today's latest submissions. Otherwise, ranking is not
-    # updated until next day (as plain dates have time 00:00:00)
-    end = datetime(end.year, end.month, end.day, 23, 59, 59).astimezone()
-
+    start, end = period_or_current_course(start, end)
     ranking = collection.ranking(start, end, group)
     return render(
         request,
@@ -608,23 +618,44 @@ def download_ranking(request, collection_id):
 
 @staff_member_required
 def statistics_submissions(request):
-    """Shows statistics page containing charts and other summarized information"""
-    all_submissions = submissions_by_day()
-    start = all_submissions[0][0] if all_submissions else None
-    end = all_submissions[-1][0] if all_submissions else None
+    """Shows statistics page containing charts and other summarized information. GET parameters:
+      * group = Group ID (optional). If not set, students of all the groups and also those without group
+      * start = date YYYY-MM-DD (optional). If not set, first day of the current course
+      * end = date YYYY-MM-DD (optional). If not set, today
+    """
+    form = ResultStaffForm(request.GET)
+    if not form.is_valid():
+        # Error 404 with all the validation errors as HTML
+        return HttpResponseNotFound(str(form.errors))
+    group_id = form.cleaned_data["group"]
+    group = None if group_id is None else get_object_or_404(Group, pk=group_id)
+    start_date, end_date = period_or_current_course(form.cleaned_data["start"], form.cleaned_data["end"])
+    submissions = student_submissions(group, start_date, end_date)
+
+    # Only groups with active students
+    groups = Group.objects.filter(user__is_staff=False, user__is_active=True).distinct().order_by("name")
+    all_days = submissions_by_day(submissions=submissions)
+    start = all_days[0][0] if all_days else None
+    end = all_days[-1][0] if all_days else None
     # One series per verdict, all of them with the same days
     submissions_per_day = [
-        {"name": code, "data": submissions_by_day(start, end, verdict_code=code)} for code in VerdictCode.values
+        {"name": code, "data": submissions_by_day(start, end, verdict_code=code, submissions=submissions)}
+        for code in VerdictCode.values
     ]
-    sub_count = submission_count()
-    involved_users = participation_per_group()
     return render(
         request,
         "statistics_submissions.html",
         {
             "submissions_per_day": submissions_per_day,
-            "submission_count": sub_count,
-            "participating_users": involved_users,
+            "submission_count": submission_count(submissions),
+            "participating_users": participation_per_group(groups if group is None else [group], submissions),
+            "problems": submissions_per_problem(submissions),
+            "collections": Collection.objects.all().order_by("position", "-creation_date"),
+            "verdicts": [verdict.value for verdict in TABLE_VERDICTS],
+            "groups": groups,
+            "current_group": group,
+            "start_date": start_date,
+            "end_date": end_date,
         },
     )
 
