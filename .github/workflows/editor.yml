@@ -15,7 +15,7 @@ on:
 
 jobs:
   bundle:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     permissions:
       contents: write  # only used to push the bundle to Dependabot PR branches
     steps:
