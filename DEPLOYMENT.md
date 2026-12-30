@@ -73,6 +73,14 @@ ejecuta el juez y `<base>` su directorio, con esta estructura:
    ```
    En `<base>/env`: `LD_LIBRARY_PATH=/opt/oracle/instantclient:<base>/des/lib` y
    `DES_BIN=<base>/des/des_start`.
+
+   Opcional: `deploy/des_sandbox.sh` ejecuta DES aislado con *bubblewrap*, sin red ni acceso a los
+   ficheros del juez. Comprueba que funciona y, si todo sale `OK`, pon
+   `DES_BIN=<base>/app/deploy/des_sandbox.sh` en `<base>/env` y reinicia el servicio:
+   ```sh
+   sudo apt install bubblewrap
+   sudo -u <usuario> <base>/app/deploy/des_sandbox.sh --check
+   ```
 6. **Oracle** (si no tienes ya un servidor de Oracle): adapta `deploy/oracle-xe.service.example`,
    cópialo a `/etc/systemd/system/lsql-oracle.service` y arráncalo. Usa `ORACLE_PASS` y
    `ORACLE_PORT` de `<base>/env` (con `ORACLE_SERVER=localhost`, `ORACLE_SERVICE_NAME=XE` y
