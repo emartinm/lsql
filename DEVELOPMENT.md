@@ -4,23 +4,8 @@
 
 - **Python 3.13** o posterior (es la versión de la integración continua y del despliegue).
 - **Docker**, para ejecutar PostgreSQL y Oracle en contenedores desechables.
-- **Oracle Instant Client** (19 o posterior): el juez usa `oracledb` en modo *thick*
-  (`oracledb.init_oracle_client()`), que necesita sus bibliotecas. Descarga el paquete *Basic* de
-  https://www.oracle.com/database/technologies/instant-client/linux-x86-64-downloads.html,
-  descomprímelo (por ejemplo en `~/lib/instantclient_23_x`) y añade su directorio a
-  `LD_LIBRARY_PATH`. `install_oracle_instant_client.sh` hace lo mismo en `/tmp` (lo usa la
-  integración continua).
-- **libaio**, que necesita Instant Client:
-  - Ubuntu 22.04 o anterior: `sudo apt install libaio1`.
-  - Ubuntu 24.04 o posterior: el paquete se llama `libaio1t64` e instala `libaio.so.1t64`, pero
-    Instant Client busca `libaio.so.1`, así que hace falta un enlace en un directorio de
-    `LD_LIBRARY_PATH` (o en el del sistema):
-    ```sh
-    sudo apt install libaio1t64
-    ln -s /usr/lib/x86_64-linux-gnu/libaio.so.1t64 ~/lib/libaio.so.1
-    ```
-  Si falta, al conectar con Oracle aparece `DPI-1047: Cannot locate a 64-bit Oracle Client
-  library: "libaio.so.1: cannot open shared object file"`.
+- **Oracle Instant Client no hace falta**: el juez usa `oracledb` en modo *thin*, que se conecta
+  directamente a Oracle 12.1 o posterior.
 - **DES** (Datalog Educational System), para la retroalimentación adicional de las consultas:
   descarga la versión para Linux de https://des.sourceforge.io/ (la misma que
   `install_des.sh`) y descomprímela en `des/` dentro del repositorio (está en `.gitignore`).
@@ -46,11 +31,11 @@ configuración de desarrollo; sin ella, la de despliegue (que además exige `ALL
 | `ORACLE_USER`, `ORACLE_PASS` | Usuario de Oracle que crea los usuarios temporales de cada envío (p. ej. `SYSTEM`) |
 | `ORACLE_TABLESPACE` | *Tablespace* de esos usuarios (`USERS`) |
 | `ORACLE_MAX_GESTOR_CONNECTIONS` | Conexiones del pool de Oracle (por proceso) |
-| `ORACLE_GESTOR_POOL_TIMEOUT_MS` | Espera máxima por una conexión libre del pool |
+| `ORACLE_GESTOR_POOL_TIMEOUT_MS` | Tiempo máximo para conectar con Oracle, para esperar una conexión libre del pool y para cada operación del usuario administrador |
 | `ORACLE_STMT_TIMEOUT_MS` | Tiempo máximo de cada sentencia de un envío |
 | `ORACLE_MAX_ROWS`, `ORACLE_MAX_COLS`, `ORACLE_MAX_TABLES` | Límites del resultado de un envío |
 | `DES_BIN`, `DES_TIMEOUT` | Ejecutable de DES y su tiempo máximo en segundos |
-| `LD_LIBRARY_PATH` | Debe incluir Instant Client (y el enlace a `libaio.so.1` si hace falta) |
+| `LD_LIBRARY_PATH` | Debe incluir `des/lib` (DES necesita `libodbc.so.2`) |
 
 Lo más cómodo es un script `config.sh` (no se sube al repositorio: está en `.gitignore`) que
 exporte las variables, arranque las bases de datos en Docker y active el entorno virtual. Por

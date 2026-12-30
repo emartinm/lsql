@@ -69,9 +69,8 @@ deploy/                 scripts y plantillas de despliegue (ver DEPLOYMENT.md)
 
 ## Desarrollo
 
-Requisitos: Python 3.13 o posterior, Docker (PostgreSQL y Oracle en contenedores),
-[Oracle Instant Client](https://www.oracle.com/database/technologies/instant-client.html) con
-`libaio` y DES. Los pasos detallados están en [DEVELOPMENT.md](DEVELOPMENT.md).
+Requisitos: Python 3.13 o posterior, Docker (PostgreSQL y Oracle en contenedores) y
+DES. Los pasos detallados están en [DEVELOPMENT.md](DEVELOPMENT.md).
 
 ```sh
 python3 -m venv venv && venv/bin/pip install -r requirements.txt

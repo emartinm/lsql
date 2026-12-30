@@ -9,10 +9,8 @@ servicio, su puerto local de gunicorn y su base de datos.
 Requisitos:
 - Python 3.13 o posterior.
 - PostgreSQL (datos del juez: problemas, usuarios, envíos…).
-- Oracle, donde se ejecutan los envíos. Lo más sencillo es Oracle XE en Docker con
-  `deploy/oracle-xe.sh` (ver abajo).
-- [Oracle Instant Client](https://www.oracle.com/database/technologies/instant-client.html) y
-  `libaio`, porque `oracledb` se usa en modo *thick*.
+- Oracle 12.1 o posterior, donde se ejecutan los envíos. Lo más sencillo es Oracle XE en Docker con
+  `deploy/oracle-xe.sh` (ver abajo). No hace falta Oracle Instant Client.
 - El ejecutable de [DES](https://des.sourceforge.io/).
 - Docker (para Oracle y para las copias de seguridad) y nginx.
 
@@ -60,18 +58,12 @@ ejecuta el juez y `<base>` su directorio, con esta estructura:
    ```
    Si el Python del sistema es más antiguo, instala 3.13 aparte (por ejemplo, del PPA *deadsnakes*
    con `python3.13-venv`) y crea el entorno virtual con él.
-5. **Oracle Instant Client y DES**, fuera de los directorios personales (los debe poder leer
-   `<usuario>`):
+5. **DES**, fuera de los directorios personales (lo debe poder leer `<usuario>`):
    ```sh
-   sudo mkdir -p /opt/oracle
-   sudo unzip instantclient-basic-linux.x64-<versión>.zip -d /opt/oracle
-   sudo ln -sfn /opt/oracle/instantclient_<versión> /opt/oracle/instantclient
-   sudo apt install libaio1        # libaio1t64 en Ubuntu 24.04+, con un enlace libaio.so.1 (DEVELOPMENT.md)
-
    sudo unzip DESLinux64SICStus.zip -d <base>      # crea <base>/des
    sudo chown -R <usuario>:<usuario> <base>/des && sudo chmod -R go-w <base>/des
    ```
-   En `<base>/env`: `LD_LIBRARY_PATH=/opt/oracle/instantclient:<base>/des/lib` y
+   En `<base>/env`: `LD_LIBRARY_PATH=<base>/des/lib` y
    `DES_BIN=<base>/des/des_start`.
 
    Opcional: `deploy/des_sandbox.sh` ejecuta DES aislado con *bubblewrap*, sin red ni acceso a los
@@ -99,7 +91,7 @@ ejecuta el juez y `<base>` su directorio, con esta estructura:
    sudo -u <usuario> <base>/app/deploy/manage.sh check --deploy
    sudo -u <usuario> <base>/app/deploy/manage.sh createsuperuser
    ```
-   Para comprobar la conexión con Oracle (Instant Client, `LD_LIBRARY_PATH` y credenciales) y DES:
+   Para comprobar la conexión con Oracle (dirección y credenciales) y DES:
    ```sh
    sudo -u <usuario> <base>/app/deploy/manage.sh shell -c "from judge.oracle_driver import OracleExecutor; OracleExecutor.get(); print('Oracle ok')"
    sudo -u <usuario> test -x <base>/des/des_start && echo "DES ok"
@@ -191,9 +183,6 @@ contraseña `PG_PASS` de ese `<base>/env`; `restore.sh` de nuevo y, por último,
 
 ## Problemas frecuentes
 
-- **`DPI-1047: Cannot locate a 64-bit Oracle Client library`**: Instant Client no está en
-  `LD_LIBRARY_PATH` de `<base>/env`, `<usuario>` no puede leerlo, o falta `libaio`
-  (el mensaje lo nombra).
 - **`ORA-12541: Cannot connect. No listener`**: Oracle está parado o aún arrancando
   (`systemctl status lsql-oracle`, `journalctl -u lsql-oracle`).
 - **nginx devuelve 502**: el servicio está parado o escucha en otro puerto
