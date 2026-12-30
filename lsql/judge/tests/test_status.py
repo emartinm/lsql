@@ -14,6 +14,7 @@ from django.test import Client, TestCase
 from django.urls import reverse
 
 from judge import status
+from judge.oracle_driver import gestor_timeout_ms
 from judge.tests.test_common import create_superuser, create_user
 
 
@@ -32,7 +33,7 @@ class StatusTest(TestCase):
         self.addCleanup(environ.stop)
 
     def test_oracle(self):
-        """Oracle is available, and its connection returns to the pool without timeout"""
+        """Oracle is available, and its connections have a time limit"""
         oracle = status.executor_status("oracle")
         self.assertTrue(oracle.available)
         self.assertRegex(oracle.version, r"^Oracle \d+\.")
@@ -40,7 +41,7 @@ class StatusTest(TestCase):
         pool = status.OracleExecutor.get().connection_pool
         self.assertEqual(pool.busy, 0)
         with pool.acquire() as connection:
-            self.assertEqual(connection.call_timeout, 0)
+            self.assertEqual(connection.call_timeout, gestor_timeout_ms())
 
     def test_oracle_not_available(self):
         """Errors when connecting to Oracle"""

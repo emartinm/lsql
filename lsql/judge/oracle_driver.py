@@ -4,7 +4,8 @@ Copyright Enrique Martín <emartinm@ucm.es> 2020
 Class to connect to Oracle and execute the different types of problems
 """
 
-# Requires Oracle Client 19 (LTS) to connect to Oracle Database 11.2 or later in oracledb "thick mode"
+# Uses oracledb in "thin mode": it connects to Oracle Database 12.1 or later without the Oracle Client libraries.
+# In "thick mode" the creation of the pool hung forever in production, inside those libraries
 
 import json
 import os
@@ -334,7 +335,8 @@ def offset_from_oracle_exception(excp: oracledb.DatabaseError) -> int:
 
 def is_tle_exception(error_msg):
     """Decides if the error_message from the Oracle exception can represent a timeout"""
-    return "DPI-1067" in error_msg or "DPI-1080" in error_msg or "DPI-1010" in error_msg
+    # Call timeout, connection closed and not connected
+    return any(code in error_msg for code in ("DPY-4024", "DPY-4011", "DPY-1001"))
 
 
 # Dropping users will automatically remove all their objects
@@ -379,6 +381,17 @@ def build_dsn_tns():
     )
 
 
+def gestor_timeout_ms():
+    """Maximum time to obtain a connection of the admin user, and for each of its operations"""
+    return int(os.environ["ORACLE_GESTOR_POOL_TIMEOUT_MS"])
+
+
+def set_gestor_timeout(connection, _requested_tag):
+    """Limits the time of the operations of a new connection of the pool. Otherwise, they would wait forever if Oracle
+    does not answer"""
+    connection.call_timeout = gestor_timeout_ms()
+
+
 class OracleExecutor:
     """Class to connect to Oracle DB and execute problems"""
 
@@ -413,21 +426,29 @@ class OracleExecutor:
 
     @classmethod
     def get(cls):
-        """Singleton DB"""
+        """Singleton DB. Throws ExecutorException if it is not possible to connect to Oracle, and the next call will
+        try again. The wait is limited, also for the threads that wait for another one that is connecting"""
         if cls.__DB is None:
-            with cls.__DB_LOCK:
+            if not cls.__DB_LOCK.acquire(timeout=gestor_timeout_ms() / 1000):
+                logger.error("Timeout waiting for another thread that is connecting to Oracle")
+                raise ExecutorException(OracleStatusCode.GET_ADMIN_CONNECTION, "Timeout connecting to Oracle")
+            try:
                 if cls.__DB is None:
                     cls.__DB = OracleExecutor()
+            except oracledb.Error as excp:
+                logger.error("Unable to connect to Oracle: %s", excp)
+                raise ExecutorException(OracleStatusCode.GET_ADMIN_CONNECTION, str(excp)) from excp
+            finally:
+                cls.__DB_LOCK.release()
         return cls.__DB
 
     def __init__(self):
         """
         Creates a pool of connections with the admin user, taking the details from
-        the configuration file. Throws a cx_Oracle.DatabaseError if it is not
-        possible to create the pool
+        the configuration file. Throws oracledb.Error if it is not possible to
+        connect to Oracle
         """
         self.dsn_tns = build_dsn_tns()
-        oracledb.init_oracle_client()  # To enable "thick mode"
         self.connection_pool = oracledb.create_pool(
             user=os.environ["ORACLE_USER"],
             password=os.environ["ORACLE_PASS"],
@@ -437,10 +458,18 @@ class OracleExecutor:
             min=int(os.environ["ORACLE_MAX_GESTOR_CONNECTIONS"]),
             max=int(os.environ["ORACLE_MAX_GESTOR_CONNECTIONS"]),
             getmode=oracledb.POOL_GETMODE_TIMEDWAIT,
-            wait_timeout=int(os.environ["ORACLE_GESTOR_POOL_TIMEOUT_MS"]),
+            wait_timeout=gestor_timeout_ms(),
+            tcp_connect_timeout=gestor_timeout_ms() / 1000,
+            session_callback=set_gestor_timeout,
         )
         self.version = None
-        self._ensure_role_exists()
+        try:
+            self._ensure_role_exists()
+        except oracledb.Error:
+            # The next attempt creates another pool. Closing this one waits for the connections in progress, forever if
+            # Oracle does not answer, so another thread does it
+            threading.Thread(target=self.connection_pool.close, kwargs={"force": True}, daemon=True).start()
+            raise
         logger.debug(
             "Created an OracleExecutor to %s with a pool of %s connections with a timeout of %s ms",
             self.dsn_tns,
@@ -480,11 +509,9 @@ class OracleExecutor:
         is not working"""
         gestor = self.connection_pool.acquire()
         try:
-            gestor.call_timeout = int(os.environ["ORACLE_STMT_TIMEOUT_MS"])
             with gestor.cursor() as cursor:
                 cursor.execute("SELECT 1 FROM dual")
                 cursor.fetchone()
-            gestor.call_timeout = 0  # The connection returns to the pool without timeout, as it was
             return f"Oracle {gestor.version}"
         finally:
             self.connection_pool.release(gestor)
@@ -574,7 +601,9 @@ class OracleExecutor:
         :param passwd: Password of the Oracle user
         :return: Oracle connection
         """
-        connection = oracledb.connect(user=user, password=passwd, dsn=self.dsn_tns)
+        connection = oracledb.connect(
+            user=user, password=passwd, dsn=self.dsn_tns, tcp_connect_timeout=gestor_timeout_ms() / 1000
+        )
         return connection
 
     def execute_select_test(self, init_db, select, output_db=False):

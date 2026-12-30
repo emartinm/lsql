@@ -5,7 +5,9 @@ Unit tests for the connection and execution of statements using the Oracle DB
 """
 
 import os
+import socket
 import time
+from unittest.mock import patch
 
 import oracledb
 from django.test import TestCase
@@ -61,6 +63,25 @@ class OracleTest(TestCase):
         parts = oracle.get_version().split()
         self.assertEqual(parts[0], "Oracle")
         self.assertTrue(int(parts[1].split(".")[0]) >= 11)
+
+    def test_connection_errors(self):
+        """If Oracle does not answer, get() fails in a limited time and the next call tries again"""
+        oracle = OracleExecutor.get()
+        lock = OracleExecutor._OracleExecutor__DB_LOCK
+        silent = socket.create_server(("localhost", 0))  # Accepts connections but never answers
+        self.addCleanup(silent.close)
+        self.addCleanup(setattr, OracleExecutor, "_OracleExecutor__DB", oracle)
+        OracleExecutor._OracleExecutor__DB = None
+        environ = {"ORACLE_PORT": str(silent.getsockname()[1]), "ORACLE_GESTOR_POOL_TIMEOUT_MS": "500"}
+        with patch.dict(os.environ, environ):
+            start = time.monotonic()
+            self.assert_executor_exception(OracleExecutor.get, OracleStatusCode.GET_ADMIN_CONNECTION)
+            self.assertFalse(lock.locked())
+            with lock:  # Another thread is connecting
+                self.assert_executor_exception(OracleExecutor.get, OracleStatusCode.GET_ADMIN_CONNECTION)
+            self.assertLess(time.monotonic() - start, 10)
+        self.assertRegex(OracleExecutor.get().check(), "^Oracle ")
+        OracleExecutor.get().connection_pool.close(force=True)
 
     def test_ensure_role_exists_creates_role_with_expected_privileges(self):
         """When ROL_ESTUDIANTE_BD does not exist, _ensure_role_exists() must create it

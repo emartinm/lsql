@@ -14,7 +14,7 @@ import oracledb
 from logzero import logger
 
 from .des_driver import DesExecutor
-from .exceptions import DESException
+from .exceptions import DESException, ExecutorException
 from .oracle_driver import OracleExecutor
 
 # Script that runs DES in a sandbox, and accepts --check
@@ -40,7 +40,7 @@ def oracle_status():
     try:
         status.version = OracleExecutor.get().check()
         status.available = True
-    except oracledb.Error as excp:
+    except (ExecutorException, oracledb.Error) as excp:
         logger.error("Oracle is not available: %s", excp)
     return status
 
