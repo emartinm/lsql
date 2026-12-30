@@ -7,7 +7,6 @@ Checks that Oracle and DES are working, to show their status in the statistics p
 import os
 import re
 import subprocess  # nosec B404
-import tempfile
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -68,10 +67,7 @@ def des_status():
         return _des_sandbox_status()
     status = ExecutorStatus(sandboxed=False)
     try:
-        with tempfile.NamedTemporaryFile("w", encoding="utf8", prefix="des_checker_") as script:
-            script.write(DES_CHECK_SCRIPT)
-            script.flush()
-            output = execute_des_script(script.name)
+        output = execute_des_script(DES_CHECK_SCRIPT)
         status.version = des_version(output)
         status.available = "Tautological condition" in output
     except (DESException, OSError) as excp:

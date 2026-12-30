@@ -9,7 +9,6 @@ Need the environment variable DES_BIN pointing to DES binary
 
 import os
 import subprocess  # nosec B404
-import tempfile
 import time
 
 import lsql.settings
@@ -29,11 +28,6 @@ UNABLE_OUTPUT_LOGGER = setup_logger(
     name="DES_logger_unable_output",
     logfile=f"{lsql.settings.BASE_DIR}/../log/des_logger_unable_output.log",
 )
-
-
-def str_to_des_message_type(code_str) -> DesMessageType:
-    """Translates a string with an integer to a DesMessageType"""
-    return DesMessageType(int(code_str))
 
 
 def get_block(output, pos, sep):
@@ -56,7 +50,7 @@ def parse_tapi_error_messages(output, pos):
     while current_msg != "$eot":
         error_number, pos = get_block(output, pos, ["\n"])
         pos += 1
-        error_type = str_to_des_message_type(error_number)
+        error_type = DesMessageType(int(error_number))
         content, pos = get_block(output, pos, ["\n$error\n", "\n$eot\n", "\n$\n"])
         if output[pos : pos + 3] == "\n$\n":
             pos += 3
@@ -111,67 +105,28 @@ def parse_tapi_commands(output: str, num_commands: int, pos: int) -> list:
     return msg_list
 
 
-def create_des_input_select(create: str, insert: str, query: str) -> str:
-    """Creates an str with the instructions that DES must execute for a SELECT problem"""
-    # This initial configuration has been moved to des.cfg
-    # des_input = '/type_casting on\n'
-    ## input_stream.write('/date_format DD/MM/YYYY\n')  # Same format as Oracle
-    # des_input += '/sql\n'
-    des_input = ""
-    create_statements = clean_sql(create)
-    insert_statements = clean_sql(insert)
-    for stmt in create_statements + insert_statements:
-        flat_stmt = stmt.strip().replace("\n", "")
-        des_input += f"/tapi {flat_stmt}\n"
-    des_input += f"/tapi /mparse\n{query}\n$eot\n"
-    # des_input += "/exit\n"
-    return des_input
-
-
-def create_des_input_dml(create: str, insert: str, dml: str) -> str:
-    """Creates an str with the instructions that DES must execute for a DML problem"""
-    # This initial configuration has been moved to des.cfg
-    # des_input = '/type_casting on\n' # TODO
-    ##  input_stream.write('/date_format DD/MM/YYYY\n')  # Same format as Oracle
-    # des_input += '/sql\n'
-    des_input = ""
-    create_statements = clean_sql(create)
-    insert_statements = clean_sql(insert)
-    for stmt in create_statements + insert_statements:
-        flat_stmt = stmt.strip().replace("\n", "")
-        des_input += f"/tapi {flat_stmt}\n"
-    dml_statements = clean_sql(dml)
-    for stmt in dml_statements:
-        flat_stmt = stmt.replace("\n", " ").strip()
-        des_input += f"/tapi {flat_stmt}\n"  # This is the only difference with the case for SELECT
-    # des_input += "/exit\n"
-    return des_input
-
-
-def execute_des_script(path):
-    """Runs DES with the content of the file 'path' as input, and returns the standard output.
+def execute_des_script(script):
+    """Runs DES with 'script' as input, and returns the standard output.
     Raises DESException if timeouts or other execution error"""
-    des_path = os.environ["DES_BIN"]
     des_timeout = int(os.environ.get("DES_TIMEOUT", 10))  # in seconds, default 10s
     init = time.time()
     try:
-        with open(path, "r", encoding="utf8") as finput:
-            output = subprocess.check_output(des_path, stdin=finput, timeout=des_timeout).decode("utf8")  # nosec B603
-        end = time.time()
-        logger.debug("DES execution time (seconds): %s", end - init)
-        # return output[output.find('DES-SQL> ') + len('DES-SQL> '):]  # Removes banner from output
-        return output[output.find("DES-SQL> $") + len("DES-SQL> ") :]  # Removes banner and initial configuration
-        # statements from output, i.e., those in des.cnf
+        # Not in text mode, because it would replace by new lines the '\r' that DES uses to clean its progress messages
+        output = subprocess.check_output(  # nosec B603
+            os.environ["DES_BIN"], input=script.encode("utf8"), timeout=des_timeout
+        ).decode("utf8")
+        logger.debug("DES execution time (seconds): %s", time.time() - init)
+        # Removes the banner and the output of the initial configuration statements, i.e., those in des.cnf
+        return output[output.find("DES-SQL> $") + len("DES-SQL> ") :]
     except subprocess.TimeoutExpired as error:
-        end = time.time()
         raise DESException(
-            f"Timeout when invoking DES. Timeout: {error.timeout}. Execution time (seconds): {end - init}"
+            f"Timeout when invoking DES. Timeout: {error.timeout}. Execution time (seconds): {time.time() - init}"
         ) from error
     except subprocess.CalledProcessError as error:  # pragma: no cover
         # Any severe error when invoking DES
-        end = time.time()
         raise DESException(
-            f"Error when invoking DES. Status code: {error.returncode}. Execution time (seconds): {end - init}"
+            f"Error when invoking DES. Status code: {error.returncode}. "
+            f"Execution time (seconds): {time.time() - init}"
         ) from error
 
 
@@ -233,7 +188,6 @@ def send_des_unrecognize_input_email(create: str, insert: str, code: str) -> Non
 class DesExecutor:
     """Class to connect to DES using the TAPI interface"""
 
-    __FILE_PREFIX = "des_checker_"
     __DES = None  # Singleton object for DesExecutor
 
     @classmethod
@@ -253,96 +207,37 @@ class DesExecutor:
 
     def get_des_messages_select(self, create, insert, query):
         """Invokes DES to obtain all the messages related to the query (error, warning and info).
-        Returns a list of tuples (msg_type, text, query_fragment), or throws a DESException
+        Returns a list of pairs (statement, [(msg_type, text, query_fragment)]), or throws a DESException
         if there is some error when executing DES (or timeouts)
         """
-        try:
-            _, path = tempfile.mkstemp(prefix=self.__FILE_PREFIX, text=True)
-            if not self.is_safe_for_des(create) or not self.is_safe_for_des(insert) or not self.is_safe_for_des(query):
-                UNABLE_OUTPUT_LOGGER.error(
-                    "Unsafe code in SQL for DES: \n------\n\n%s\n\n%s\n\n%s\n------",
-                    create,
-                    insert,
-                    query,
-                )
-                return []
-
-            # logger.debug('Writing DES file to %s', path)
-            with open(path, "w", encoding="utf-8") as input_stream:
-                des_input = create_des_input_select(create, insert, query)
-                input_stream.write(des_input)
-
-            output = execute_des_script(path)
-
-            create_statements = clean_sql(create)
-            insert_statements = clean_sql(insert)
-            num_commands = len(create_statements) + len(insert_statements) + 1
-            msgs = parse_tapi_commands(output, num_commands, pos=0)
-            if not len(msgs) == num_commands:
-                raise AssertionError  # pragma: no cover
-            # Remove and log DES errors <Unrecognized start of input>
-            msgs = filter_unrecognized_start_of_input(msgs, create, insert, query)
-            return zip(create_statements + insert_statements + [query], msgs)
-        except (DESException, Exception) as excp:
-            # If DES output cannot be obtained, log with detail (to avoid failing the submission, catches all)
-            excp_msg = str(excp)
-            UNABLE_OUTPUT_LOGGER.error(
-                "Unable to obtain DES output of SELECT problem: %s\n------\n\n%s\n\n%s\n\n%s\n------",
-                excp_msg,
-                create,
-                insert,
-                query,
-            )
-            raise DESException(excp) from excp
-        finally:
-            # Removes DES script file
-            os.remove(path)
+        return self._get_des_messages(create, insert, query, is_dml=False)
 
     def get_des_messages_dml(self, create, insert, dml):
-        """Invokes DES to obtain all the messages related to the DML statements (error, warning and info
-        messages). Returns a list of tuples (msg_type, text, query_fragment), or throws a DESException
-        if there is some error when executing DES (or timeouts)
-        """
+        """The same as get_des_messages_select for DML statements"""
+        return self._get_des_messages(create, insert, dml, is_dml=True)
+
+    def _get_des_messages(self, create, insert, code, is_dml):
+        """Invokes DES with every statement of create and insert, and then with the DML statements or the query"""
         try:
-            _, path = tempfile.mkstemp(prefix=self.__FILE_PREFIX, text=True)
-            if not self.is_safe_for_des(create) or not self.is_safe_for_des(insert) or not self.is_safe_for_des(dml):
+            if not all(self.is_safe_for_des(sql) for sql in (create, insert, code)):
                 UNABLE_OUTPUT_LOGGER.error(
-                    "Unsafe code in SQL for DES: \n------\n\n%s\n\n%s\n\n%s\n------",
-                    create,
-                    insert,
-                    dml,
+                    "Unsafe code in SQL for DES: \n------\n\n%s\n\n%s\n\n%s\n------", create, insert, code
                 )
                 return []
 
-            # logger.debug('Writing DES file to %s', path)
-            with open(path, "w", encoding="utf-8") as input_stream:
-                des_input = create_des_input_dml(create, insert, dml)
-                input_stream.write(des_input)
+            statements = clean_sql(create) + clean_sql(insert) + (clean_sql(code) if is_dml else [])
+            script = "".join(f"/tapi {stmt.replace('\n', ' ').strip()}\n" for stmt in statements)
+            if not is_dml:
+                statements.append(code)
+                script += f"/tapi /mparse\n{code}\n$eot\n"
 
-            output = execute_des_script(path)
-
-            create_statements = clean_sql(create)
-            insert_statements = clean_sql(insert)
-            dml_statements = clean_sql(dml)
-
-            num_commands = len(create_statements) + len(insert_statements) + len(dml_statements)
-            msgs = parse_tapi_commands(output, num_commands, pos=0)
-            if not len(msgs) == num_commands:
-                raise AssertionError  # pragma: no cover
+            msgs = parse_tapi_commands(execute_des_script(script), len(statements), pos=0)
             # Remove and log DES errors <Unrecognized start of input>
-            msgs = filter_unrecognized_start_of_input(msgs, create, insert, dml)
-            return zip(create_statements + insert_statements + dml_statements, msgs)
-        except (DESException, Exception) as excp:
+            msgs = filter_unrecognized_start_of_input(msgs, create, insert, code)
+            return list(zip(statements, msgs, strict=True))
+        except Exception as excp:
             # If DES output cannot be obtained, log with detail (to avoid failing the submission, catches all)
-            excp_msg = str(excp)
             UNABLE_OUTPUT_LOGGER.error(
-                "Unable to obtain DES output of DML problem: %s\n------\n\n%s\n\n%s\n\n%s\n------",
-                excp_msg,
-                create,
-                insert,
-                dml,
+                "Unable to obtain DES output: %s\n------\n\n%s\n\n%s\n\n%s\n------", excp, create, insert, code
             )
             raise DESException(excp) from excp
-        finally:
-            # Removes DES script file
-            os.remove(path)
