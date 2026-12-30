@@ -9,7 +9,7 @@ on:
 jobs:
   build:
 
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
 
     # service containers to run with `Django CI`
     services:
@@ -67,7 +67,7 @@ jobs:
       with:
         python-version: '3.13'
 
-    - name: Install libaio1 (libaio1t64 in Ubuntu 24.04)
+    - name: Install libaio1 (libaio1t64 since Ubuntu 24.04)
       run: |
         sudo apt update
         sudo apt install libaio1t64
@@ -81,6 +81,14 @@ jobs:
     - name: Installing DES into home
       run : |
         ./install_des.sh
+
+    # The tests run DES directly: this checks the script used in deployments to run it in a sandbox
+    - name: Check the DES sandbox
+      run: |
+        sudo apt install -y bubblewrap
+        ./deploy/des_sandbox.sh --check
+      env:
+        DES_DIR: ${{ github.workspace }}/des
 
     - name: Installing Oracle Instant Client
       run: |
