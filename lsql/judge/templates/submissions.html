@@ -17,7 +17,7 @@
         <tr>
             <td>{{ forloop.revcounter }}</td>
             <td>{{ s.creation_date }}</td>
-            <td>{{ s.problem.title_html }}</td>
+            <td>{{ s.problem.title_html|safe }}</td>
             <td>{{ s.verdict_html_name|safe }}</td>
             <td><a href="{% url 'judge:submission' s.pk %}" title='{% translate "Ver detalles del envío" %}'>{% translate "Ver" %}</a></td>
         </tr>

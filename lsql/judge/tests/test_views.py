@@ -1000,6 +1000,17 @@ class ViewsTest(TestCase):
         for params in ({"group": 0}, {"group": 99999999}, {"start": "ayer"}, reversed_dates):
             self.assertEqual(client.get(stats_url, params).status_code, 404)
 
+    def test_submissions_title_format(self):
+        """The list of submissions shows the format of the titles instead of their HTML tags"""
+        client = Client()
+        problem = create_select_problem(create_collection())
+        problem.title_html = "Uso de <code>JOIN</code>"
+        problem.save()
+        create_submission(problem, create_user("5555", "pepe"), VerdictCode.AC)
+        client.login(username="pepe", password="5555")  # nosec B106
+        response = client.get(reverse("judge:submissions"))
+        self.assertContains(response, "<td>Uso de <code>JOIN</code></td>", html=True)
+
     def test_last_submission_in_editor(self):
         """The editor of a problem starts with the last code submitted by the user to that problem"""
         client = Client()
