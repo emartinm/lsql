@@ -23,7 +23,11 @@ __TYPE_FILES = {
     ProblemType.FUNCTION: {"solution.sql": "solution", "tests.sql": "calls"},
     ProblemType.PROC: {"solution.sql": "solution", "tests.sql": "proc_call"},
     ProblemType.TRIGGER: {"solution.sql": "solution", "tests.sql": "tests"},
-    ProblemType.DISC: {"incorrect_query.sql": "incorrect_query", "correct_query.sql": "correct_query"},
+    ProblemType.DISC: {
+        "incorrect_query.sql": "incorrect_query",
+        "correct_query.sql": "correct_query",
+        "solution.sql": "solution",
+    },
 }
 
 
@@ -126,11 +130,6 @@ def load_problem(problem, file):
             files = __COMMON_FILES | __TYPE_FILES[problem_type]
             if not files.keys() <= set(zfile.namelist()):
                 raise ZipFileParsingException(f"ZIP file must contain the following files: {[__JSON_NAME, *files]}")
-
-            if problem_type == ProblemType.DISC:
-                problem.solution = ""  # Optional file
-                if "solution.sql" in zfile.namelist():
-                    files["solution.sql"] = "solution"
 
             state = "Reading JSON file"
             problem.title_md = problem_json.get("title", "")

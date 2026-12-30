@@ -755,6 +755,7 @@ END;"""
             author=None,
             incorrect_query=incorrect_query,
             correct_query=correct_query,
+            solution=accepted,
         )
         problem.clean()  # Needed to compute extra HTML fields and solutions
         problem.save()

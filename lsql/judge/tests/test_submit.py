@@ -209,11 +209,12 @@ class SubmitTest(TestCase):
             self.assertIn("Generado por tu código SQL: 0 columnas", response.json()["feedback"])
 
     def test_discriminant_solution(self):
-        """The solution of a discriminant problem is optional, but it must be correct"""
+        """The solution of a discriminant problem is required and must be correct"""
         problem = create_discriminant_problem(False, create_collection("Colleccion de prueba XYZ"))
-        self.assertEqual(problem.solution, "")
-        problem.solution = "INSERT INTO test_table_1 VALUES (500);"
         problem.clean()
+        problem.solution = "  "
+        with self.assertRaisesMessage(ValidationError, "The solution is required"):
+            problem.clean()
         problem.solution = "INSERT INTO test_table_1 VALUES (2021);"
         with self.assertRaisesMessage(ValidationError, "The solution does not produce different results"):
             problem.clean()

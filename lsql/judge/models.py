@@ -592,12 +592,11 @@ class DiscriminantProblem(Problem):
     check_order = models.BooleanField(default=False)
     correct_query = models.TextField(max_length=5000, validators=[MinLengthValidator(1)], blank=True)
     incorrect_query = models.TextField(max_length=5000, validators=[MinLengthValidator(1)], blank=True)
-    # Optional, because the first problems did not store it
     solution = models.TextField(
         max_length=5000,
         default="",
         blank=True,
-        help_text="INSERT statements that produce different results in both queries (optional, checked when saving)",
+        help_text="INSERT statements that produce different results in both queries (checked when saving)",
     )
     expected_result = JSONField(encoder=DjangoJSONEncoder, default=None, blank=True, null=True)
 
@@ -611,7 +610,9 @@ class DiscriminantProblem(Problem):
 
     def solve(self, executor):
         self.solve_with_select(self.incorrect_query, executor)
-        if self.solution.strip() and self.judge(self.solution, executor)[0] != VerdictCode.AC:
+        if not self.solution.strip():
+            raise ValidationError("The solution is required")
+        if self.judge(self.solution, executor)[0] != VerdictCode.AC:
             raise ValidationError("The solution does not produce different results in both queries")
 
     def judge(self, code, executor):

@@ -89,12 +89,14 @@ def create_discriminant_problem(important_order, collection, name="Ejemplo"):
         insert = "INSERT INTO test_table_1 VALUES (1997);"
         incorrect = "SELECT * FROM test_table_1;"
         correct = "SELECT * FROM test_table_1 WHERE n > 1000;"
+        solution = "INSERT INTO test_table_1 VALUES (500);"
     else:
         create = "CREATE TABLE test_table_1 (x NUMBER, n NUMBER);"
         insert = "INSERT INTO test_table_1 VALUES (1997, 1997);\
                   INSERT INTO test_table_1  VALUES (1994, 1994);"
         correct = "SELECT * FROM test_table_1 ORDER BY n ASC"
         incorrect = "SELECT * FROM test_table_1 ORDER BY x ASC"
+        solution = "INSERT INTO test_table_1 VALUES (1, 5000);"
     problem = DiscriminantProblem(
         title_md=name,
         text_md="texto largo",
@@ -102,6 +104,7 @@ def create_discriminant_problem(important_order, collection, name="Ejemplo"):
         insert_sql=insert,
         correct_query=correct,
         incorrect_query=incorrect,
+        solution=solution,
         check_order=important_order,
         collection=collection,
     )

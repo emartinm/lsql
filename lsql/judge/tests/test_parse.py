@@ -29,17 +29,18 @@ class ParseTest(TestCase):
     """Tests for module parse"""
 
     def test_discriminant_solution(self):
-        """solution.sql is optional in discriminant problems"""
+        """solution.sql is required in discriminant problems"""
         path = os.path.join(os.path.dirname(__file__), TestPaths.ZIP_FOLDER, TestPaths.DISCRIMINANT_OK)
-        problem = DiscriminantProblem(solution="Previous solution")
+        problem = DiscriminantProblem()
         load_problem(problem, path)
-        self.assertEqual(problem.solution, "")
-        with open(path, "rb") as file:
-            content = BytesIO(file.read())
-        with ZipFile(content, "a") as zfile:
-            zfile.writestr("solution.sql", "INSERT INTO t VALUES (1);")
-        load_problem(problem, content)
-        self.assertEqual(problem.solution, "INSERT INTO t VALUES (1);")
+        self.assertIn("INSERT INTO Club", problem.solution)
+        content = BytesIO()
+        with ZipFile(path) as original, ZipFile(content, "w") as without_solution:
+            for name in original.namelist():
+                if name != "solution.sql":
+                    without_solution.writestr(name, original.read(name))
+        with self.assertRaisesMessage(ZipFileParsingException, "ZIP file must contain the following files"):
+            load_problem(problem, content)
 
     def test_no_json(self):
         """Loading problem details form a ZIP without JSON file"""
