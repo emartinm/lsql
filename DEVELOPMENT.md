@@ -34,6 +34,7 @@ configuración de desarrollo; sin ella, la de despliegue (que además exige `ALL
 | `ORACLE_GESTOR_POOL_TIMEOUT_MS` | Tiempo máximo para conectar con Oracle, para esperar una conexión libre del pool y para cada operación del usuario administrador |
 | `ORACLE_STMT_TIMEOUT_MS` | Tiempo máximo de cada sentencia de un envío |
 | `ORACLE_MAX_ROWS`, `ORACLE_MAX_COLS`, `ORACLE_MAX_TABLES` | Límites del resultado de un envío |
+| `ORACLE_USER_QUOTA_MB` | Espacio máximo de las tablas de un envío, en MB (opcional, 50 por defecto) |
 | `DES_BIN`, `DES_TIMEOUT` | Ejecutable de DES y su tiempo máximo en segundos |
 | `LD_LIBRARY_PATH` | Debe incluir `des/lib` (DES necesita `libodbc.so.2`) |
 

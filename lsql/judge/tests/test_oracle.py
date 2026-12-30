@@ -812,6 +812,16 @@ END;"""
         after = oracle.get_number_dangling_users(age_seconds=1)
         self.assertGreater(before, after)  # There are less dangling users (we cannot assure all have dissapear )
 
+    def test_user_quota(self):
+        """A submission cannot fill the disk of Oracle"""
+        dml = "CREATE TABLE big AS SELECT RPAD('x', 4000, 'x') AS x FROM dual CONNECT BY level <= 1000"
+        execute = OracleExecutor.get().execute_dml_test
+        self.assertEqual(len(execute(("", ""), dml + " AND level <= 10")["post"]["BIG"]["rows"]), 10)
+        with patch.dict(os.environ, {"ORACLE_USER_QUOTA_MB": "1"}), self.assertRaises(ExecutorException) as ctx:
+            execute(("", ""), dml)
+        self.assertEqual(ctx.exception.error_code, OracleStatusCode.EXECUTE_USER_CODE)
+        self.assertIn("ORA-01536", ctx.exception.message)
+
     def test_pos_from_offset(self):
         """Test the extraction of line-col from offset"""
         code = """SELECT cif, sede

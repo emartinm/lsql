@@ -367,7 +367,7 @@ class OracleExecutor:
 
     __USER_PREFIX = "lsql_"
     __CREATE_USER_SCRIPT = (
-        'CREATE USER {} IDENTIFIED BY "{}" DEFAULT TABLESPACE {} TEMPORARY TABLESPACE TEMP QUOTA UNLIMITED ON {}'
+        'CREATE USER {} IDENTIFIED BY "{}" DEFAULT TABLESPACE {} TEMPORARY TABLESPACE TEMP QUOTA {}M ON {}'
     )
     __ROLE_NAME = "ROL_ESTUDIANTE_BD"
     __CREATE_ROLE_SCRIPT = f"CREATE ROLE {__ROLE_NAME}"
@@ -478,9 +478,10 @@ class OracleExecutor:
         """
         user_name = f"{self.__USER_PREFIX}{random_str(8)}"
         user_passwd = random_str(8)
-        create_script = self.__CREATE_USER_SCRIPT.format(
-            user_name, user_passwd, os.environ["ORACLE_TABLESPACE"], os.environ["ORACLE_TABLESPACE"]
-        )
+        tablespace = os.environ["ORACLE_TABLESPACE"]
+        # Without a quota, one submission can fill the disk of Oracle in a few seconds
+        quota = int(os.environ.get("ORACLE_USER_QUOTA_MB", 50))
+        create_script = self.__CREATE_USER_SCRIPT.format(user_name, user_passwd, tablespace, quota, tablespace)
         grant_script = self.__GRANT_ROLE_SCRIPT.format(user_name)
 
         with connection.cursor() as cursor:
