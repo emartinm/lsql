@@ -34,12 +34,12 @@ result() { # result <description> <0 if it is correct>
 }
 
 if ! ERROR=$("${SANDBOX[@]}" true 2>&1); then
-    echo "FALLO  bubblewrap no puede crear el sandbox con el usuario $(id -un) y DES en $DES_DIR: $ERROR"
+    echo "FALLO  bubblewrap no puede crear el sandbox: usuario $(id -un), DES en $DES_DIR: $ERROR"
     exit 1
 fi
 result "bubblewrap crea el sandbox con el usuario $(id -un)" 0
 
-OUTPUT=$("$0" 2>&1 <<'SQL' || true
+OUTPUT=$(timeout 10 "$0" 2>&1 <<'SQL' || true
 /tapi CREATE TABLE t (n INT)
 /tapi /mparse
 SELECT n FROM t WHERE 1=1
@@ -56,7 +56,7 @@ result "Solo ve DES y el sistema: $VISIBLE" $R
 
 INTERFACES=$("${SANDBOX[@]}" cat /proc/net/dev | tail -n +3 | cut -d: -f1 | tr -d ' ' | tr '\n' ' ')
 [ "$INTERFACES" = "lo " ] && R=0 || R=1
-result "Sin red (interfaces: $INTERFACES)" $R
+result "Sin red: interfaces $INTERFACES" $R
 
 R=0
 for DIR in /des /usr; do # Tries to write: "test -w" only considers the permissions in some systems

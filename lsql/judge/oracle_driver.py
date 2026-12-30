@@ -475,6 +475,20 @@ class OracleExecutor:
             self.connection_pool.release(gestor)
         return self.version
 
+    def check(self):
+        """Executes a minimal query and returns the version of the Oracle server. Throws oracledb.Error if Oracle
+        is not working"""
+        gestor = self.connection_pool.acquire()
+        try:
+            gestor.call_timeout = int(os.environ["ORACLE_STMT_TIMEOUT_MS"])
+            with gestor.cursor() as cursor:
+                cursor.execute("SELECT 1 FROM dual")
+                cursor.fetchone()
+            gestor.call_timeout = 0  # The connection returns to the pool without timeout, as it was
+            return f"Oracle {gestor.version}"
+        finally:
+            self.connection_pool.release(gestor)
+
     def create_user(self, connection):
         """
         Creates a new user in the local Oracle DB with a random name and password. The user

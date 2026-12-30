@@ -1,0 +1,11 @@
+{% load i18n %}
+{% if status.available %}
+<span class="badge text-bg-success">{% translate 'Disponible' %}</span>
+{% if status.version %}{{ status.version }} ·{% endif %}
+{% if status.sandboxed %}{% translate 'aislado con bubblewrap' %} ·{% endif %}
+{% blocktranslate with ms=status.milliseconds %}comprobado en {{ ms }} ms{% endblocktranslate %}
+{% else %}
+<span class="badge text-bg-danger">{% translate 'No disponible' %}</span>
+{% for failure in status.failures %}{% translate 'Falla la comprobación' %} «{{ failure }}»{% if not forloop.last %} · {% endif %}{% endfor %}
+{% endif %}
+{% if status.sandboxed is False %}<span class="badge text-bg-warning">{% translate 'Sin aislar' %}</span>{% endif %}

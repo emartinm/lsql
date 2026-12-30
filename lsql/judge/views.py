@@ -58,6 +58,7 @@ from .statistics import (
     submissions_by_day,
     submissions_per_problem,
 )
+from .status import CHECKS, executor_status
 from .types import OracleStatusCode, ProblemType, VerdictCode
 
 # TRANSLATIONS #
@@ -658,6 +659,15 @@ def statistics_submissions(request):
             "end_date": end_date,
         },
     )
+
+
+@staff_member_required
+def statistics_executor(request, name):
+    """Fragment of HTML with the status of an executor. The statistics page loads it separately because checking
+    the executors can be slow"""
+    if name not in CHECKS:
+        return HttpResponseNotFound()
+    return render(request, "executor_status.html", {"status": executor_status(name)})
 
 
 @login_required

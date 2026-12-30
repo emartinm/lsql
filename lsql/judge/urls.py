@@ -32,6 +32,7 @@ urlpatterns = [
     path("achievements/<int:user_id>", views.show_achievements, name="achievements"),
     path("hints/", views.show_hints, name="hints"),
     path("statistics/submissions", views.statistics_submissions, name="statistics_submissions"),
+    path("statistics/executor/<str:name>", views.statistics_executor, name="statistics_executor"),
     path("login/", auth_views.LoginView.as_view(template_name="login.html"), name="login"),
     path("logout/", auth_views.LogoutView.as_view(template_name="logout.html"), name="logout"),
     path(

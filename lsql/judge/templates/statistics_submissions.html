@@ -2,6 +2,27 @@
 {% load i18n %}
 {% load static %}
 {% block contenido %}
+<h1>{% translate 'Estado de los ejecutores' %}</h1>
+<dl class="row mb-3">
+    <dt class="col-sm-1">Oracle</dt>
+    <dd class="col-sm-11" data-status="{% url 'judge:statistics_executor' 'oracle' %}" role="status">{% translate 'Comprobando…' %}</dd>
+    <dt class="col-sm-1">DES</dt>
+    <dd class="col-sm-11" data-status="{% url 'judge:statistics_executor' 'des' %}" role="status">{% translate 'Comprobando…' %}</dd>
+</dl>
+<script>
+    // Checking the executors can be slow, so the page does not wait for them
+    document.querySelectorAll("[data-status]").forEach(async (element) => {
+        try {
+            const response = await fetch(element.dataset.status);
+            // A redirection leads to the login page
+            if (!response.ok || response.redirected) throw new Error(response.status);
+            element.innerHTML = await response.text();
+        } catch {
+            element.textContent = "{% translate 'No se ha podido comprobar' %}";
+        }
+    });
+</script>
+
 <form method="get" action="{% url 'judge:statistics_submissions' %}"
       class="d-flex flex-wrap align-items-end gap-3 mb-4 p-3 bg-body-tertiary border rounded">
     <div>

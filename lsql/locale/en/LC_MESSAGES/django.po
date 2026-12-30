@@ -1064,6 +1064,43 @@ msgstr "Show less"
 msgid "Mostrar todos"
 msgstr "Show all"
 
+#: judge/templates/statistics_submissions.html
+msgid "Estado de los ejecutores"
+msgstr "Status of the executors"
+
+#: judge/templates/statistics_submissions.html
+msgid "Comprobando…"
+msgstr "Checking…"
+
+#: judge/templates/statistics_submissions.html
+msgid "No se ha podido comprobar"
+msgstr "It could not be checked"
+
+#: judge/templates/executor_status.html
+msgid "Disponible"
+msgstr "Available"
+
+#: judge/templates/executor_status.html
+msgid "No disponible"
+msgstr "Not available"
+
+#: judge/templates/executor_status.html
+msgid "aislado con bubblewrap"
+msgstr "isolated with bubblewrap"
+
+#: judge/templates/executor_status.html
+#, python-format
+msgid "comprobado en %(ms)s ms"
+msgstr "checked in %(ms)s ms"
+
+#: judge/templates/executor_status.html
+msgid "Falla la comprobación"
+msgstr "Failed check"
+
+#: judge/templates/executor_status.html
+msgid "Sin aislar"
+msgstr "Not isolated"
+
 #~ msgid "Problema: "
 #~ msgstr "Problem: "
 
