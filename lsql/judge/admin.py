@@ -79,7 +79,7 @@ class TriggerProblemAdmin(ProblemAdmin):
 class DiscriminantProblemAdmin(ProblemAdmin):
     """Model for DiscriminantProblem"""
 
-    sql_fields = ["correct_query", "incorrect_query"]
+    sql_fields = ["correct_query", "incorrect_query", "solution"]
 
 
 class CollectionAdmin(AuthorAdmin):

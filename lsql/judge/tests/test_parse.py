@@ -5,6 +5,7 @@ Unit tests for the parse module
 """
 
 import os
+from io import BytesIO
 from zipfile import ZipFile
 
 from django.core.exceptions import ValidationError
@@ -20,12 +21,25 @@ from judge.models import (
     SelectProblem,
     TriggerProblem,
 )
-from judge.parse import get_language_from_json, get_problem_type_from_zip
+from judge.parse import get_language_from_json, get_problem_type_from_zip, load_problem
 from judge.tests.test_common import TestPaths, create_collection
 
 
 class ParseTest(TestCase):
     """Tests for module parse"""
+
+    def test_discriminant_solution(self):
+        """solution.sql is optional in discriminant problems"""
+        path = os.path.join(os.path.dirname(__file__), TestPaths.ZIP_FOLDER, TestPaths.DISCRIMINANT_OK)
+        problem = DiscriminantProblem(solution="Previous solution")
+        load_problem(problem, path)
+        self.assertEqual(problem.solution, "")
+        with open(path, "rb") as file:
+            content = BytesIO(file.read())
+        with ZipFile(content, "a") as zfile:
+            zfile.writestr("solution.sql", "INSERT INTO t VALUES (1);")
+        load_problem(problem, content)
+        self.assertEqual(problem.solution, "INSERT INTO t VALUES (1);")
 
     def test_no_json(self):
         """Loading problem details form a ZIP without JSON file"""

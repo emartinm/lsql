@@ -127,6 +127,11 @@ def load_problem(problem, file):
             if not files.keys() <= set(zfile.namelist()):
                 raise ZipFileParsingException(f"ZIP file must contain the following files: {[__JSON_NAME, *files]}")
 
+            if problem_type == ProblemType.DISC:
+                problem.solution = ""  # Optional file
+                if "solution.sql" in zfile.namelist():
+                    files["solution.sql"] = "solution"
+
             state = "Reading JSON file"
             problem.title_md = problem_json.get("title", "")
             problem.language = get_language_from_json(problem_json)

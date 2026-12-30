@@ -6,6 +6,7 @@ import os
 
 import psycopg
 from django.conf import settings
+from django.core.exceptions import ValidationError
 from django.test import Client, TestCase
 from django.urls import reverse
 
@@ -206,6 +207,19 @@ class SubmitTest(TestCase):
             response = client.post(submit_url_select, {"code": stmt}, follow=True)
             self.assertEqual(response.json()["verdict"], VerdictCode.WA)
             self.assertIn("Generado por tu código SQL: 0 columnas", response.json()["feedback"])
+
+    def test_discriminant_solution(self):
+        """The solution of a discriminant problem is optional, but it must be correct"""
+        problem = create_discriminant_problem(False, create_collection("Colleccion de prueba XYZ"))
+        self.assertEqual(problem.solution, "")
+        problem.solution = "INSERT INTO test_table_1 VALUES (500);"
+        problem.clean()
+        problem.solution = "INSERT INTO test_table_1 VALUES (2021);"
+        with self.assertRaisesMessage(ValidationError, "The solution does not produce different results"):
+            problem.clean()
+        problem.solution = "INSERT INTO noexiste VALUES (2021);"
+        with self.assertRaisesMessage(ValidationError, "ORA-00942"):
+            problem.clean()
 
     def test_discriminant_more_or_fewer_rows(self):
         """An INSERT is correct if the incorrect query returns more rows than the correct one, and also if it returns

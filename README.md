@@ -104,7 +104,7 @@ Formato del ZIP de un problema (todo en UTF-8; se admite BOM):
 | `text.md` | Enunciado (Markdown) |
 | `create.sql` | Creación de las tablas |
 | `insert.sql` | Datos iniciales |
-| `solution.sql` | Solución de referencia (todos los tipos salvo discriminante) |
+| `solution.sql` | Solución de referencia (opcional en discriminante) |
 | `tests.sql` | Función, procedimiento y disparador: las pruebas (ver abajo) |
 | `correct_query.sql`, `incorrect_query.sql` | Discriminante: consulta correcta y consulta incorrecta |
 | `hints.md` | Pistas (opcional) |
@@ -122,7 +122,9 @@ Formato del ZIP de un problema (todo en UTF-8; se admite BOM):
   (`BEGIN actualiza_socios('11111111X'); END;`).
 - **Disparador**: `tests.sql` son las sentencias que lo disparan.
 - **Discriminante**: el estudiante envía `INSERT`s que, añadidos a los datos iniciales, hacen que
-  `incorrect_query.sql` dé un resultado distinto del de `correct_query.sql`.
+  `incorrect_query.sql` dé un resultado distinto del de `correct_query.sql`: que falten o sobren
+  filas, o que cambie su orden si `check_order` es `true`. Si hay `solution.sql`, al guardar el
+  problema se comprueba que lo consigue.
 - **Pistas** (`hints.md`): bloques separados por `@@@new hint@@@`; cada uno empieza con el número
   de envíos necesario para desbloquearla y sigue con el texto en Markdown:
   ```
