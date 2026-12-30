@@ -5,7 +5,9 @@ Checks that Oracle and DES are working, to show their status in the statistics p
 """
 
 import os
+import re
 import subprocess  # nosec B404
+import tempfile
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -13,7 +15,7 @@ from pathlib import Path
 import oracledb
 from logzero import logger
 
-from .des_driver import DesExecutor
+from .des_driver import execute_des_script
 from .exceptions import DESException, ExecutorException
 from .oracle_driver import OracleExecutor
 
@@ -21,6 +23,13 @@ from .oracle_driver import OracleExecutor
 DES_SANDBOX = "des_sandbox.sh"
 # Seconds. The script has its own timeout for DES, so this one is only a safeguard
 DES_CHECK_TIMEOUT = 20
+# Input of DES to check it without the sandbox: shows its version and analyzes a query with a warning
+DES_CHECK_SCRIPT = """/tapi /version
+/tapi CREATE TABLE t (n INT)
+/tapi /mparse
+SELECT n FROM t WHERE 1=1
+$eot
+"""
 
 
 @dataclass
@@ -29,6 +38,7 @@ class ExecutorStatus:
 
     available: bool = False
     version: str = ""
+    mode: str = ""  # Mode of oracledb: thin (without the Oracle Client libraries) or thick
     sandboxed: bool | None = None  # None if it does not apply
     failures: list[str] = field(default_factory=list)  # Failed checks of the sandbox
     milliseconds: int = 0
@@ -39,10 +49,17 @@ def oracle_status():
     status = ExecutorStatus()
     try:
         status.version = OracleExecutor.get().check()
+        status.mode = "thin" if oracledb.is_thin_mode() else "thick"
         status.available = True
     except (ExecutorException, oracledb.Error) as excp:
         logger.error("Oracle is not available: %s", excp)
     return status
+
+
+def des_version(output):
+    """Version of DES in its output, like 'DES Devel 2026/03/10', without the time. Empty if it does not appear"""
+    match = re.search(r"DES version (.+?)( \d+:\d+:\d+)?\.?$", output, re.MULTILINE)
+    return f"DES {match[1]}" if match else ""
 
 
 def des_status():
@@ -51,9 +68,13 @@ def des_status():
         return _des_sandbox_status()
     status = ExecutorStatus(sandboxed=False)
     try:
-        messages = DesExecutor.get().get_des_messages_select("CREATE TABLE t (n INT)", "", "SELECT n FROM t WHERE 1=1")
-        status.available = any("Tautological" in text for _, msgs in messages for _, text, _ in msgs)
-    except DESException as excp:
+        with tempfile.NamedTemporaryFile("w", encoding="utf8", prefix="des_checker_") as script:
+            script.write(DES_CHECK_SCRIPT)
+            script.flush()
+            output = execute_des_script(script.name)
+        status.version = des_version(output)
+        status.available = "Tautological condition" in output
+    except (DESException, OSError) as excp:
         logger.error("DES is not available: %s", excp)
     return status
 
@@ -75,6 +96,7 @@ def _des_sandbox_status():
     except (OSError, subprocess.TimeoutExpired) as excp:
         logger.error("The DES sandbox cannot be checked: %s", excp)
         return status
+    status.version = des_version(check.stdout)
     status.available = check.returncode == 0
     if not status.available:
         logger.error("The check of the DES sandbox failed:\n%s", check.stdout)

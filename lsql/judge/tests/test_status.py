@@ -37,6 +37,7 @@ class StatusTest(TestCase):
         oracle = status.executor_status("oracle")
         self.assertTrue(oracle.available)
         self.assertRegex(oracle.version, r"^Oracle \d+\.")
+        self.assertEqual(oracle.mode, "thin")
         self.assertIsNone(oracle.sandboxed)
         pool = status.OracleExecutor.get().connection_pool
         self.assertEqual(pool.busy, 0)
@@ -53,6 +54,7 @@ class StatusTest(TestCase):
         self.fake_des(f'exec "{os.environ["DES_BIN"]}"', name="des_start")
         des = status.executor_status("des")
         self.assertTrue(des.available)
+        self.assertRegex(des.version, r"^DES \S+")
         self.assertIs(des.sandboxed, False)
         self.assertGreater(des.milliseconds, 0)
 
@@ -63,9 +65,11 @@ class StatusTest(TestCase):
 
     def test_des_sandbox(self):
         """All the checks of the sandbox are correct"""
-        self.fake_des('[ "$1" = --check ] && echo "OK     DES analiza una consulta"')
+        version = "DES version 6.10 2026/11/02 9:01:03."
+        self.fake_des(f'[ "$1" = --check ] && echo "OK     DES analiza una consulta: {version}"')
         des = status.executor_status("des")
         self.assertTrue(des.available)
+        self.assertEqual(des.version, "DES 6.10 2026/11/02")
         self.assertTrue(des.sandboxed)
         self.assertEqual(des.failures, [])
 
@@ -75,6 +79,7 @@ class StatusTest(TestCase):
         des = status.executor_status("des")
         self.assertFalse(des.available)
         self.assertEqual(des.failures, ["Sin red", "Dos"])
+        self.assertEqual(des.version, "")
 
     def test_des_sandbox_not_executable(self):
         """The script of the sandbox does not exist"""

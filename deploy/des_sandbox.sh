@@ -40,6 +40,7 @@ fi
 result "bubblewrap crea el sandbox con el usuario $(id -un)" 0
 
 OUTPUT=$(timeout 10 "$0" 2>&1 <<'SQL' || true
+/tapi /version
 /tapi CREATE TABLE t (n INT)
 /tapi /mparse
 SELECT n FROM t WHERE 1=1
@@ -47,7 +48,7 @@ $eot
 SQL
 )
 [[ $OUTPUT == *"Tautological condition"* ]] && R=0 || R=1
-result "DES analiza una consulta" $R
+result "DES analiza una consulta: $(grep -a "^DES version" <<<"$OUTPUT" || echo "versión desconocida")" $R
 [ $R = 0 ] || echo "$OUTPUT" | tail -n 5
 
 VISIBLE=$("${SANDBOX[@]}" ls / | tr '\n' ' ')

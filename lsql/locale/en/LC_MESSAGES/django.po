@@ -1101,6 +1101,11 @@ msgstr "Failed check"
 msgid "Sin aislar"
 msgstr "Not isolated"
 
+#: judge/templates/executor_status.html
+#, python-format
+msgid "conexión %(mode)s"
+msgstr "%(mode)s connection"
+
 #~ msgid "Problema: "
 #~ msgstr "Problem: "
 
