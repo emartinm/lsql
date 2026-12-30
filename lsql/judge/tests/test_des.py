@@ -4,6 +4,9 @@ Copyright Enrique Martín <emartinm@ucm.es> 2021
 Unit tests for the validation of statements using DES
 """
 
+import os
+from unittest.mock import patch
+
 from django.core.exceptions import ValidationError
 from django.test import TestCase
 
@@ -17,6 +20,9 @@ from judge.des_driver import (
 from judge.exceptions import DESException
 from judge.models import DMLProblem, SelectProblem
 from judge.types import DesMessageType
+
+# For the tests that wait until the timeout. It is enough to start DES (less than 1 second) and begin with the query
+SHORT_TIMEOUT = patch.dict(os.environ, {"DES_TIMEOUT": "2"})
 
 
 class DesTest(TestCase):
@@ -132,12 +138,14 @@ $eot
         msgs = list(DesExecutor.get().get_des_messages_select(unsafe, insert, query))
         self.assertEqual(len(msgs), 0)
 
+    @SHORT_TIMEOUT
     def test_des_timeout_select(self):
         """DES require too much time to process SQL query, so it is aborted and raises DESException"""
         with self.assertRaises(DESException) as ctx:
             DesExecutor.get().get_des_messages_select(self.__CREATE_TIMEOUT, "", self.__QUERY_TIMEOUT)
         self.assertIn("Timeout when invoking DES", str(ctx.exception))
 
+    @SHORT_TIMEOUT
     def test_des_timeout_problem_select(self):
         """DES require too much time to process SQL query, so it is aborted and returns []"""
         problem = SelectProblem(create_sql=self.__CREATE_TIMEOUT, solution="SELECT * FROM Persona")
@@ -231,6 +239,7 @@ $eot
         self.assertIn("Primary key violation", msgs[-1][1][0][1])
         self.assertIsNone(msgs[-1][1][0][2])
 
+    @SHORT_TIMEOUT
     def test_dml_timeout(self):
         """Timeout when checking a DML program with DES"""
         insert = ""
@@ -282,6 +291,7 @@ $eot
         msgs = list(DesExecutor.get().get_des_messages_dml(unsafe, insert, dml2))
         self.assertEqual(len(msgs), 0)
 
+    @SHORT_TIMEOUT
     def test_des_dml_timeout(self):
         """When DES timeouts DMLProblem.get_des_messages_solution returns []"""
         problem = DMLProblem(

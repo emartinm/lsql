@@ -189,3 +189,6 @@ LANGUAGES = (
     ("en", "English"),
     ("es", "Español"),
 )
+
+# Only for "manage.py test"
+TEST_RUNNER = "judge.tests.runner.FastPasswordsRunner"
