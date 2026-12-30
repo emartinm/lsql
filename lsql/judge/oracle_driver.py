@@ -11,8 +11,8 @@ import json
 import os
 import re
 import secrets
-import string
 import threading
+from contextlib import contextmanager
 
 import oracledb
 import sqlparse
@@ -186,12 +186,7 @@ def get_sql_type_name(typename) -> str:
     https://python-oracledb.readthedocs.io/en/latest/user_guide/appendix_a.html#supported-oracle-database-data-types
     :return: simplified str representing the typename
     """
-    regex = r"<DbType DB_TYPE_(\w*)>"
-    m = re.search(regex, str(typename))
-    mini_name = "ERROR_OBTAINING_TYPE"
-    if len(m.groups()) >= 1:
-        mini_name = m.groups()[0]
-    return typenames_map.get(typename, mini_name)
+    return typenames_map.get(typename, typename.name.removeprefix("DB_TYPE_"))
 
 
 def table_from_cursor(cursor):
@@ -282,22 +277,6 @@ def execute_select_statement(conn, statement):
     return table
 
 
-def execute_dml_statements(conn, dml, min_stmt=0, max_stmt=float("inf")):
-    """
-    Given a connection to an Oracle database, executes a string containing DML statements
-    :param min_stmt:
-    :param max_stmt:
-    :param conn: Oracle connection
-    :param dml: String containing DML statements
-    :return: None
-    """
-    statements = clean_sql(dml, min_stmt, max_stmt)
-    with conn.cursor() as cursor:
-        for stmt in statements:
-            cursor.execute(stmt)
-        conn.commit()
-
-
 def execute_sql_script(conn, script):
     """
     Given an Oracle connection, executes a script formed by one or more statements
@@ -327,47 +306,10 @@ def get_compilation_errors(conn):
         return table_from_cursor(cursor)
 
 
-def offset_from_oracle_exception(excp: oracledb.DatabaseError) -> int:
-    """Extracts the offset from a DataBaseError"""
-    (oracle_error,) = excp.args
-    return oracle_error.offset
-
-
 def is_tle_exception(error_msg):
     """Decides if the error_message from the Oracle exception can represent a timeout"""
     # Call timeout, connection closed and not connected
     return any(code in error_msg for code in ("DPY-4024", "DPY-4011", "DPY-1001"))
-
-
-# Dropping users will automatically remove all their objects
-# I keep this function just in case is useful in the future
-# def empty_schema(conn):
-#     """
-#     Completely empties the current schema in the connection, i.e., drops all user objects.
-#     Captures any exception caused by any DROP statement or the SELECT used to find user objects
-#     :param conn: open connection to an Oracle DB
-#     :return: bool
-#     """
-#     init = time.time()
-#     correct = True
-#     try:
-#         sql = """
-#             select 'DROP '||object_type||' '|| object_name|| DECODE(OBJECT_TYPE,'TABLE',' CASCADE CONSTRAINTS','')
-#             from user_objects"""
-#         with conn.cursor() as cursor:
-#             cursor.execute(sql)
-#             drop_statements = [p[0] for p in cursor]
-#             for drop in drop_statements:
-#                 cursor.execute(drop)
-#     except cx_Oracle.DatabaseError:
-#         correct = False
-#
-#     if correct:
-#         logger.debug('User %s - Schema deleted in %s seconds',
-#                      conn.username, time.time() - init)
-#     else:
-#         logger.error('User %s - Unable to delete schema', conn.username)
-#     return correct
 
 
 def build_dsn_tns():
@@ -392,11 +334,38 @@ def set_gestor_timeout(connection, _requested_tag):
     connection.call_timeout = gestor_timeout_ms()
 
 
+class Sandbox:
+    """Connection of a temporary user, and what it is doing in order to explain the errors"""
+
+    def __init__(self):
+        self.conn = None
+        self.state = OracleStatusCode.GET_ADMIN_CONNECTION
+        self.statement = None  # User statement in execution
+
+    def tables(self):
+        """Content of all the tables"""
+        self.state = OracleStatusCode.GET_ALL_TABLES
+        tables = get_all_tables(self.conn)
+        self.state = OracleStatusCode.EXECUTE_USER_CODE
+        return tables
+
+    def execute(self, cursor, statement):
+        """Executes one statement of the user"""
+        self.statement = statement
+        cursor.execute(statement)
+
+    def compile(self, cursor, definition):
+        """Creates a function or procedure. Compilation errors must be checked because Oracle does not raise them"""
+        self.execute(cursor, definition)
+        errors = get_compilation_errors(self.conn)
+        if errors["rows"]:
+            raise ExecutorException(OracleStatusCode.COMPILATION_ERROR, message=errors, statement=definition)
+
+
 class OracleExecutor:
     """Class to connect to Oracle DB and execute problems"""
 
     __USER_PREFIX = "lsql_"
-    __ALPHABET = string.ascii_lowercase + string.digits
     __CREATE_USER_SCRIPT = (
         'CREATE USER {} IDENTIFIED BY "{}" DEFAULT TABLESPACE {} TEMPORARY TABLESPACE TEMP QUOTA UNLIMITED ON {}'
     )
@@ -462,7 +431,6 @@ class OracleExecutor:
             tcp_connect_timeout=gestor_timeout_ms() / 1000,
             session_callback=set_gestor_timeout,
         )
-        self.version = None
         try:
             self._ensure_role_exists()
         except oracledb.Error:
@@ -483,38 +451,22 @@ class OracleExecutor:
         Re-applies the GRANT on every startup so the role's privileges always match this code,
         and tolerates a concurrent creation by another worker process (ORA-01921)
         """
-        gestor = self.connection_pool.acquire()
-        try:
-            with gestor.cursor() as cursor:
-                try:
-                    cursor.execute(self.__CREATE_ROLE_SCRIPT)
-                except oracledb.DatabaseError as excp:
-                    (oracle_error,) = excp.args
-                    if oracle_error.code != 1921:  # ORA-01921: role already exists
-                        raise
-                cursor.execute(self.__GRANT_PRIVILEGES_TO_ROLE_SCRIPT)
-        finally:
-            self.connection_pool.release(gestor)
-
-    def get_version(self):
-        """Returns the version of the Oracle server"""
-        if not self.version:
-            gestor = self.connection_pool.acquire()
-            self.version = f"Oracle {gestor.version}"
-            self.connection_pool.release(gestor)
-        return self.version
+        with self.connection_pool.acquire() as gestor, gestor.cursor() as cursor:
+            try:
+                cursor.execute(self.__CREATE_ROLE_SCRIPT)
+            except oracledb.DatabaseError as excp:
+                (oracle_error,) = excp.args
+                if oracle_error.code != 1921:  # ORA-01921: role already exists
+                    raise
+            cursor.execute(self.__GRANT_PRIVILEGES_TO_ROLE_SCRIPT)
 
     def check(self):
         """Executes a minimal query and returns the version of the Oracle server. Throws oracledb.Error if Oracle
         is not working"""
-        gestor = self.connection_pool.acquire()
-        try:
-            with gestor.cursor() as cursor:
-                cursor.execute("SELECT 1 FROM dual")
-                cursor.fetchone()
+        with self.connection_pool.acquire() as gestor, gestor.cursor() as cursor:
+            cursor.execute("SELECT 1 FROM dual")
+            cursor.fetchone()
             return f"Oracle {gestor.version}"
-        finally:
-            self.connection_pool.release(gestor)
 
     def create_user(self, connection):
         """
@@ -542,10 +494,8 @@ class OracleExecutor:
         :param age_seconds: (int) number of seconds
         :return: None
         """
-        gestor = None
         try:
-            gestor = self.connection_pool.acquire()
-            with gestor.cursor() as cursor:
+            with self.connection_pool.acquire() as gestor, gestor.cursor() as cursor:
                 cursor.execute(self.__DANGLING_USERS, age_seconds=age_seconds)
                 users = cursor.fetchall()
                 for user in users:
@@ -558,9 +508,6 @@ class OracleExecutor:
                     self.drop_user(user[0], gestor)
         except oracledb.DatabaseError as excp:  # pragma: no cover
             logger.error("Unable to remove dangling users. Reason: %s", excp)
-        finally:
-            if gestor is not None:
-                self.connection_pool.release(gestor)
 
     def get_number_dangling_users(self, age_seconds=60):
         """
@@ -568,20 +515,14 @@ class OracleExecutor:
         :param age_seconds: (int) number of seconds
         :return: (int), -1 if error
         """
-        gestor = None
-        num = -1
         try:
-            gestor = self.connection_pool.acquire()
-            with gestor.cursor() as cursor:
+            with self.connection_pool.acquire() as gestor, gestor.cursor() as cursor:
                 cursor.execute(self.__NUM_DANGLING_USERS, age_seconds=age_seconds)
-                row = cursor.fetchone()
-                num = row[0]
+                (num,) = cursor.fetchone()
+                return num
         except oracledb.DatabaseError as excp:  # pragma: no cover
             logger.error("Unable to get number of dangling users. Reason: %s", excp)
-        finally:
-            if gestor is not None:
-                self.connection_pool.release(gestor)
-        return num
+            return -1
 
     def drop_user(self, user_name, connection):
         """
@@ -601,534 +542,165 @@ class OracleExecutor:
         :param passwd: Password of the Oracle user
         :return: Oracle connection
         """
-        connection = oracledb.connect(
+        return oracledb.connect(
             user=user, password=passwd, dsn=self.dsn_tns, tcp_connect_timeout=gestor_timeout_ms() / 1000
         )
-        return connection
+
+    @contextmanager
+    def _temporary_user(self, gestor):
+        """Creates a user, and drops it with all its objects at the end"""
+        user, passwd = self.create_user(gestor)
+        try:
+            yield user, passwd
+        finally:
+            try:
+                self.drop_user(user, gestor)
+            except oracledb.Error as excp:  # pragma: no cover
+                # Sometimes Oracle considers that the user is still connected after a TLE
+                logger.error("Unable to drop user %s, REMOVE IT MANUALLY (%s)", user, excp)
+
+    @contextmanager
+    def _sandbox(self, init_db, code=None):
+        """
+        Every execution is independent: it uses a new user, with the tables and data in init_db, that is dropped at
+        the end. Transforms the errors of Oracle into ExecutorException
+        :param init_db: (str, str) Pair of statements (create, insert) to create the tables and insert the initial data
+        :param code: (str) User code, if the position of its errors is needed
+        :return: Sandbox ready to execute the code of the user
+        """
+        creation, insertion = init_db
+        sandbox = Sandbox()
+        try:
+            with self.connection_pool.acquire() as gestor:
+                sandbox.state = OracleStatusCode.CREATE_USER
+                with self._temporary_user(gestor) as (user, passwd):
+                    sandbox.state = OracleStatusCode.GET_USER_CONNECTION
+                    with self.create_connection(user, passwd) as sandbox.conn:
+                        sandbox.conn.call_timeout = int(os.environ["ORACLE_STMT_TIMEOUT_MS"])
+                        sandbox.state = OracleStatusCode.EXECUTE_CREATE
+                        execute_sql_script(sandbox.conn, creation)
+                        sandbox.state = OracleStatusCode.EXECUTE_INSERT
+                        execute_insert_all(insertion, sandbox.conn)
+                        sandbox.state = OracleStatusCode.EXECUTE_USER_CODE
+                        yield sandbox
+        except oracledb.Error as excp:
+            state, statement, message = sandbox.state, sandbox.statement, str(excp)
+            logger.info("Error when executing in Oracle: %s - %s - %s", state, message, statement)
+            position = (0, 0)
+            if is_tle_exception(message) and state in (
+                OracleStatusCode.EXECUTE_USER_CODE,
+                OracleStatusCode.EXECUTE_DISCRIMINANT_SELECT,
+            ):
+                state = OracleStatusCode.TLE_USER_CODE
+            elif code and state == OracleStatusCode.EXECUTE_USER_CODE:
+                position = line_col_from_offset(code, excp.args[0].offset)
+            raise ExecutorException(state, message, statement, position) from excp
+
+    # In the following methods, init_db is the pair of statements (create, insert) with the tables and initial data.
+    # All of them throw ExecutorException in case of error
 
     def execute_select_test(self, init_db, select, output_db=False):
         """
-        Using a new fresh user, creates a set of tables ('creation) and inserts some data.
-        Then, executes a correct SELECT statement and also a SELECT statement to test
-        :param output_db:
-        :param init_db: (str, str) Pair of statements (create, insert) to create the tables and inserting
-                                   initial data into tables from the program definition
-        :param select: (str) One SELECT statement to execute
+        Executes one SELECT statement
         :return: {"result": result, "db": db}. result is a dictionary representing the statement result, and db is a
-                 dictionary representing all the tables. In case of error, throws a ExecutorException
+                 dictionary representing all the tables (None if not output_db)
         """
-        creation, insertion = init_db
-        conn, gestor, result, user, db = None, None, None, None, None
-        state = OracleStatusCode.GET_ADMIN_CONNECTION
-        try:
-            gestor = self.connection_pool.acquire()
-
-            state = OracleStatusCode.CREATE_USER
-            user, passwd = self.create_user(gestor)
-
-            state = OracleStatusCode.GET_USER_CONNECTION
-            conn = self.create_connection(user, passwd)
-
-            conn.call_timeout = int(os.environ["ORACLE_STMT_TIMEOUT_MS"])
-            state = OracleStatusCode.EXECUTE_CREATE
-            execute_sql_script(conn, creation)
-
-            state = OracleStatusCode.EXECUTE_INSERT
-            execute_insert_all(insertion, conn)
-
-            state = OracleStatusCode.EXECUTE_USER_CODE
-            result = execute_select_statement(conn, select)
-
-            state = OracleStatusCode.GET_ALL_TABLES
-            if output_db:
-                db = get_all_tables(conn)
-
-            state = OracleStatusCode.CLOSE_USER_CONNECTION
-            conn.close()
-            conn = None
-
-            state = OracleStatusCode.DROP_USER
-            self.drop_user(user, gestor)
-            user = None
-
-            state = OracleStatusCode.RELEASE_ADMIN_CONNECTION
-            self.connection_pool.release(gestor)
-            gestor = None
-            return {"result": result, "db": db}
-        except oracledb.DatabaseError as excp:
-            error_msg = str(excp)
-            logger.info("Error when testing SELECT statements: %s - %s - %s", state, excp, select)
-            if is_tle_exception(error_msg) and state == OracleStatusCode.EXECUTE_USER_CODE:
-                # Time limit exceeded
-                raise ExecutorException(OracleStatusCode.TLE_USER_CODE, error_msg, select) from excp
-            pos = None
-            if state == OracleStatusCode.EXECUTE_USER_CODE:
-                pos = line_col_from_offset(select, offset_from_oracle_exception(excp))
-            raise ExecutorException(state, error_msg, select, pos) from excp
-        finally:
-            if conn:
-                conn.close()
-            if user:
-                try:
-                    # Sometimes when TLE, the connections can be closed but the user cannot be dropped because
-                    # "is currently connected". This looks like a bug or undocumented behavior of cx_Oracle
-                    # These users must be removed manually later
-                    self.drop_user(user, gestor)
-                except oracledb.DatabaseError as drop_except:  # pragma: no cover
-                    logger.error("Unable to drop user %s, REMOVE IT MANUALLY (%s)", user, drop_except)
-            if gestor:
-                self.connection_pool.release(gestor)
+        with self._sandbox(init_db, select) as sandbox:
+            sandbox.statement = select
+            result = execute_select_statement(sandbox.conn, select)
+            return {"result": result, "db": sandbox.tables() if output_db else None}
 
     def execute_dml_test(self, init_db, dml, *, pre_db=True, min_stmt=0, max_stmt=float("inf")):
         """
-        Using a new fresh user, creates a set of tables ('creation) and inserts some data.
-        Then, executes some DML statements
-        :param max_stmt:
-        :param min_stmt:
-        :param pre_db:
-        :param init_db: (str, str) Pair of statements (create, insert) to create the tables and inserting
-                                   initial data into tables from the program definition
-        :param dml: (str) DML statements to execute (insert, delete, update)
-        :return: {'pre': DB, 'post': DB} dictionary containing the state of the DB before and after executing dml
+        Executes between min_stmt and max_stmt DML statements (insert, delete, update)
+        :return: {'pre': DB, 'post': DB} state of the DB before (empty if not pre_db) and after executing dml
         """
-        creation, insertion = init_db
-        conn, gestor, user, post, stmt = None, None, None, None, None
-        state = OracleStatusCode.GET_ADMIN_CONNECTION
-        try:
-            gestor = self.connection_pool.acquire()
-
-            state = OracleStatusCode.CREATE_USER
-            user, passwd = self.create_user(gestor)
-
-            state = OracleStatusCode.GET_USER_CONNECTION
-            conn = self.create_connection(user, passwd)
-
-            conn.call_timeout = int(os.environ["ORACLE_STMT_TIMEOUT_MS"])
-            state = OracleStatusCode.EXECUTE_CREATE
-            execute_sql_script(conn, creation)
-
-            state = OracleStatusCode.EXECUTE_INSERT
-            execute_insert_all(insertion, conn)
-
-            pre = {}
-            if pre_db:
-                state = OracleStatusCode.GET_ALL_TABLES
-                pre = get_all_tables(conn)
-
-            state = OracleStatusCode.EXECUTE_USER_CODE
+        with self._sandbox(init_db) as sandbox:
+            pre = sandbox.tables() if pre_db else {}
             statements = clean_sql(dml, min_stmt, max_stmt)
             if not statements:
                 raise ExecutorException(
                     OracleStatusCode.NUMBER_STATEMENTS,
-                    f"The SQL code must have between {min_stmt} and {max_stmt} statements:<<dml>>",
+                    f"The SQL code must have between {min_stmt} and {max_stmt} statements: <<{dml}>>",
                 )
-            with conn.cursor() as cursor:
+            with sandbox.conn.cursor() as cursor:
                 for stmt in statements:
-                    cursor.execute(stmt)
-                conn.commit()
+                    sandbox.execute(cursor, stmt)
+            sandbox.conn.commit()
+            return {"pre": pre, "post": sandbox.tables()}
 
-            state = OracleStatusCode.GET_ALL_TABLES
-            post = get_all_tables(conn)
-
-            state = OracleStatusCode.CLOSE_USER_CONNECTION
-            conn.close()
-            conn = None
-
-            state = OracleStatusCode.DROP_USER
-            self.drop_user(user, gestor)
-            user = None
-
-            state = OracleStatusCode.RELEASE_ADMIN_CONNECTION
-            self.connection_pool.release(gestor)
-            gestor = None
-
-            return {"pre": pre, "post": post}
-        except oracledb.DatabaseError as excp:
-            error_msg = str(excp)
-            logger.info("Error when testing DML statements: %s - %s - %s", state, excp, stmt)
-            if is_tle_exception(error_msg) and state == OracleStatusCode.EXECUTE_USER_CODE:
-                # Time limit exceeded
-                raise ExecutorException(OracleStatusCode.TLE_USER_CODE, error_msg, stmt) from excp
-            raise ExecutorException(state, error_msg, stmt) from excp
-        finally:
-            if conn:
-                conn.close()
-            if user:
-                try:
-                    # Sometimes when TLE, the connections can be closed but the user cannot be dropped because
-                    # "is currently connected". This looks like a bug or undocumented behavior of cx_Oracle
-                    # These users must be removed manually later
-                    self.drop_user(user, gestor)
-                except oracledb.DatabaseError as drop_except:  # pragma: no cover
-                    logger.error("Unable to drop user %s, REMOVE IT MANUALLY (%s)", user, drop_except)
-            if gestor:
-                self.connection_pool.release(gestor)
+    # sqlparse does not consider the whole CREATE FUNCTION/PROCEDURE/TRIGGER as a single statement, so we cannot check
+    # the minimum and maximum number of statements in the following kinds of problems :-(
 
     def execute_function_test(self, init_db, func_creation, tests):
         """
-        Using a new fresh user, creates a set of tables ('creation) and inserts some data.
-        Then, executes some DML statements
+        Creates a function and executes some calls
         :param tests: (str) function calls separated by new lines
-        :param func_creation:
-        :param init_db: (str, str) Pair of statements (create, insert) to create the tables and inserting
-                                   initial data into tables from the program definition
-
-        :return: {'pre': DB, 'results': dict} dictionary containing the initial state of the DB and a dictionary
-                 {call: (result, type)} with the different calls, the result and the type of the result
+        :return: {'db': DB, 'results': dict} initial state of the DB and a dictionary {call: (result, type)}
         """
-        creation, insertion = init_db
-        conn, gestor, user, stmt = None, None, None, None
-        state = OracleStatusCode.GET_ADMIN_CONNECTION
-        try:
-            gestor = self.connection_pool.acquire()
-
-            state = OracleStatusCode.CREATE_USER
-            user, passwd = self.create_user(gestor)
-
-            state = OracleStatusCode.GET_USER_CONNECTION
-            conn = self.create_connection(user, passwd)
-
-            conn.call_timeout = int(os.environ["ORACLE_STMT_TIMEOUT_MS"])
-            state = OracleStatusCode.EXECUTE_CREATE
-            execute_sql_script(conn, creation)
-
-            state = OracleStatusCode.EXECUTE_INSERT
-            execute_insert_all(insertion, conn)
-
-            state = OracleStatusCode.GET_ALL_TABLES
-            db = get_all_tables(conn)
-
-            state = OracleStatusCode.EXECUTE_USER_CODE
-
-            # sqlparse does not consider the whole CREATE FUNCTION as a single statement, so we cannot check
-            # the minimum and maximum number of statements in this kind of problem :-(
-
-            with conn.cursor() as cursor:
-                stmt = func_creation
-                cursor.execute(stmt)
-
-                # Stops if there is some compilation error with the function
-                # We must handle it manually because executing a FUNCTION creation with failures does not throw
-                # any Oracle exception
-                errors = get_compilation_errors(conn)
-                if len(errors["rows"]) > 0:
-                    raise ExecutorException(OracleStatusCode.COMPILATION_ERROR, message=errors, statement=stmt)
-
-                results = {}
-                tests = [s.strip() for s in tests.split("\n") if len(s.strip()) > 0]
-                for stmt in tests:
-                    # NOTE:# Function calls cannot be bound by parameters, so we use f-strings and trust its content
-                    func_call = f"SELECT {stmt} FROM DUAL"  # nosec B608
-                    cursor.execute(func_call)
+        with self._sandbox(init_db) as sandbox:
+            db = sandbox.tables()
+            results = {}
+            with sandbox.conn.cursor() as cursor:
+                sandbox.compile(cursor, func_creation)
+                for call in filter(None, map(str.strip, tests.split("\n"))):
+                    sandbox.statement = call
+                    # NOTE: Function calls cannot be bound by parameters, so we use f-strings and trust its content
+                    cursor.execute(f"SELECT {call} FROM DUAL")  # nosec B608
                     res_type = str(cursor.description[0][1])
-                    row = cursor.fetchone()
-                    results[stmt] = (row[0], res_type)
-
-            state = OracleStatusCode.CLOSE_USER_CONNECTION
-            conn.close()
-            conn = None
-
-            state = OracleStatusCode.DROP_USER
-            self.drop_user(user, gestor)
-            user = None
-
-            state = OracleStatusCode.RELEASE_ADMIN_CONNECTION
-            self.connection_pool.release(gestor)
-            gestor = None
-
+                    results[call] = (cursor.fetchone()[0], res_type)
             return {"db": db, "results": results}
-        except oracledb.DatabaseError as excp:
-            error_msg = str(excp)
-            logger.info("Error when testing function statements: %s - %s - %s", state, excp, stmt)
-            if is_tle_exception(error_msg) and state == OracleStatusCode.EXECUTE_USER_CODE:
-                # Time limit exceeded
-                raise ExecutorException(OracleStatusCode.TLE_USER_CODE, excp, stmt) from excp
-            raise ExecutorException(state, excp, stmt) from excp
-        finally:
-            if conn:
-                conn.close()
-            if user:
-                try:
-                    # Sometimes when TLE, the connections can be closed but the user cannot be dropped because
-                    # "is currently connected". This looks like a bug or undocumented behavior of cx_Oracle
-                    # These users must be removed manually later
-                    self.drop_user(user, gestor)
-                except oracledb.DatabaseError as drop_except:  # pragma: no cover
-                    logger.error("Unable to drop user %s, REMOVE IT MANUALLY (%s)", user, drop_except)
-            if gestor:
-                self.connection_pool.release(gestor)
 
     def execute_proc_test(self, init_db, proc_creation, proc_call, pre_db=True):
         """
-        Using a new fresh user, creates a set of tables ('creation) and inserts some data.
-        Then, creates a PROCEDURE defined in proc_creation and invokes the call in proc_call
-        :param pre_db:
-        :param proc_call:
-        :param proc_creation:
-        :param init_db: (str, str) Pair of statements (create, insert) to create the tables and inserting
-                                   initial data into tables from the program definition
-
-        :return: {'pre': DB, 'post': DB} dictionary containing the state of the DB before defining the procedure
-                   and after invoking the procedure
+        Creates a procedure and invokes it
+        :param proc_call: (str) "DECLARE ... BEGIN .. END;", can contain several calls
+        :return: {'pre': DB, 'post': DB} state of the DB before defining the procedure (None if not pre_db) and after
+                 invoking it
         """
-        creation, insertion = init_db
-        conn, gestor, user, post, stmt = None, None, None, None, None
-        state = OracleStatusCode.GET_ADMIN_CONNECTION
-        try:
-            gestor = self.connection_pool.acquire()
-
-            state = OracleStatusCode.CREATE_USER
-            user, passwd = self.create_user(gestor)
-
-            state = OracleStatusCode.GET_USER_CONNECTION
-            conn = self.create_connection(user, passwd)
-
-            conn.call_timeout = int(os.environ["ORACLE_STMT_TIMEOUT_MS"])
-            state = OracleStatusCode.EXECUTE_CREATE
-            execute_sql_script(conn, creation)
-
-            state = OracleStatusCode.EXECUTE_INSERT
-            execute_insert_all(insertion, conn)
-
-            db = None
-            if pre_db:
-                state = OracleStatusCode.GET_ALL_TABLES
-                db = get_all_tables(conn)
-
-            state = OracleStatusCode.EXECUTE_USER_CODE
-
-            # sqlparse does not consider the whole CREATE PROCEDURE as a single statement, so we cannot check
-            # the minimum and maximum number of statements in this kind of problems :-(
-
-            with conn.cursor() as cursor:
-                stmt = proc_creation
-                cursor.execute(stmt)
-
-                # Stops if there is some compilation error in the procedure
-                # We must handle it manually because executing a PROCEDURE creation with failures does not throw
-                # any Oracle exception
-                errors = get_compilation_errors(conn)
-                if len(errors["rows"]) > 0:
-                    raise ExecutorException(OracleStatusCode.COMPILATION_ERROR, message=errors, statement=stmt)
-
-                stmt = proc_call.strip()  # Must include "DECLARE ... BEGIN .. END;", can contain several calls
-                cursor.execute(stmt)
-
-            state = OracleStatusCode.GET_ALL_TABLES
-            post = get_all_tables(conn)
-
-            state = OracleStatusCode.CLOSE_USER_CONNECTION
-            conn.close()
-            conn = None
-
-            state = OracleStatusCode.DROP_USER
-            self.drop_user(user, gestor)
-            user = None
-
-            state = OracleStatusCode.RELEASE_ADMIN_CONNECTION
-            self.connection_pool.release(gestor)
-            gestor = None
-
-            return {"pre": db, "post": post}
-        except oracledb.DatabaseError as excp:
-            error_msg = str(excp)
-            logger.info("Error when testing procedure creation and call: %s - %s - %s", state, excp, stmt)
-            if is_tle_exception(error_msg) and state == OracleStatusCode.EXECUTE_USER_CODE:
-                # Time limit exceeded
-                raise ExecutorException(OracleStatusCode.TLE_USER_CODE, error_msg, stmt) from excp
-            raise ExecutorException(state, error_msg, stmt) from excp
-        finally:
-            if conn:
-                conn.close()
-            if user:
-                try:
-                    # Sometimes when TLE, the connections can be closed but the user cannot be dropped because
-                    # "is currently connected". This looks like a bug or undocumented behavior of cx_Oracle
-                    # These users must be removed manually later
-                    self.drop_user(user, gestor)
-                except oracledb.DatabaseError as drop_except:  # pragma: no cover
-                    logger.error("Unable to drop user %s, REMOVE IT MANUALLY (%s)", user, drop_except)
-            if gestor:
-                self.connection_pool.release(gestor)
+        with self._sandbox(init_db) as sandbox:
+            pre = sandbox.tables() if pre_db else None
+            with sandbox.conn.cursor() as cursor:
+                sandbox.compile(cursor, proc_creation)
+                sandbox.execute(cursor, proc_call.strip())
+            return {"pre": pre, "post": sandbox.tables()}
 
     def execute_trigger_test(self, init_db, trigger_definition, tests, pre_db=True):
         """
-        Using a new fresh user, creates a set of tables ('creation) and inserts some data.
-        Then, creates a PROCEDURE defined in proc_creation and invokes the call in proc_call
-        :param pre_db:
+        Creates a trigger and executes some statements
         :param tests: (str) 1 or more DML statements that should invoke the trigger
-        :param trigger_definition:
-        :param init_db: (str, str) Pair of statements (create, insert) to create the tables and inserting
-                                   initial data into tables from the program definition
-
-        :return: {'pre': DB, 'post': DB} dictionary containing the state of the DB before defining the trigger
-                   and after executing the tests
+        :return: {'pre': DB, 'post': DB} state of the DB before defining the trigger (None if not pre_db) and after
+                 executing the tests
         """
-        creation, insertion = init_db
-        conn, gestor, user, post, stmt = None, None, None, None, None
-        state = OracleStatusCode.GET_ADMIN_CONNECTION
-        try:
-            gestor = self.connection_pool.acquire()
-
-            state = OracleStatusCode.CREATE_USER
-            user, passwd = self.create_user(gestor)
-
-            state = OracleStatusCode.GET_USER_CONNECTION
-            conn = self.create_connection(user, passwd)
-
-            conn.call_timeout = int(os.environ["ORACLE_STMT_TIMEOUT_MS"])
-            state = OracleStatusCode.EXECUTE_CREATE
-            execute_sql_script(conn, creation)
-
-            state = OracleStatusCode.EXECUTE_INSERT
-            execute_insert_all(insertion, conn)
-
-            db = None
-            if pre_db:
-                state = OracleStatusCode.GET_ALL_TABLES
-                db = get_all_tables(conn)
-
-            state = OracleStatusCode.EXECUTE_USER_CODE
-
-            # sqlparse does not consider the whole CREATE TRIGGER as a single statement, so we cannot check
-            # the minimum and maximum number of statements in this kind of problems :-(
-
-            with conn.cursor() as cursor:
-                stmt = trigger_definition
-                cursor.execute(stmt)
-            # cx_Oracle does not seem to compile trigger at this point. Syntax error in the trigger will be detected
-            # when firing the trigger
-
-            execute_dml_statements(conn, tests)
-
-            state = OracleStatusCode.GET_ALL_TABLES
-            post = get_all_tables(conn)
-
-            state = OracleStatusCode.CLOSE_USER_CONNECTION
-            conn.close()
-            conn = None
-
-            state = OracleStatusCode.DROP_USER
-            self.drop_user(user, gestor)
-            user = None
-
-            state = OracleStatusCode.RELEASE_ADMIN_CONNECTION
-            self.connection_pool.release(gestor)
-            gestor = None
-
-            return {"pre": db, "post": post}
-        except oracledb.DatabaseError as excp:
-            error_msg = str(excp)
-            logger.info("Error when testing trigger creation and call: %s - %s - %s", state, excp, stmt)
-            if is_tle_exception(error_msg) and state == OracleStatusCode.EXECUTE_USER_CODE:
-                # Time limit exceeded
-                raise ExecutorException(OracleStatusCode.TLE_USER_CODE, error_msg, stmt) from excp
-            if "ORA-04098" in error_msg:
-                # trigger is invalid and failed re-validation => compilation error
-                errors = get_compilation_errors(conn)
-                raise ExecutorException(OracleStatusCode.COMPILATION_ERROR, message=errors, statement=stmt) from excp
-            raise ExecutorException(state, error_msg, stmt) from excp
-        finally:
-            if conn:
-                conn.close()
-            if user:
-                try:
-                    # Sometimes when TLE, the connections can be closed but the user cannot be dropped because
-                    # "is currently connected". This looks like a bug or undocumented behavior of cx_Oracle
-                    # These users must be removed manually later
-                    self.drop_user(user, gestor)
-                except oracledb.DatabaseError as drop_except:  # pragma: no cover
-                    logger.error("Unable to drop user %s, REMOVE IT MANUALLY (%s)", user, drop_except)
-            if gestor:
-                self.connection_pool.release(gestor)
+        with self._sandbox(init_db) as sandbox:
+            pre = sandbox.tables() if pre_db else None
+            with sandbox.conn.cursor() as cursor:
+                sandbox.execute(cursor, trigger_definition)
+            try:
+                execute_sql_script(sandbox.conn, tests)
+            except oracledb.DatabaseError as excp:
+                if "ORA-04098" not in str(excp):
+                    raise
+                # The compilation errors of the trigger are detected when firing it
+                errors = get_compilation_errors(sandbox.conn)
+                raise ExecutorException(
+                    OracleStatusCode.COMPILATION_ERROR, message=errors, statement=trigger_definition
+                ) from excp
+            return {"pre": pre, "post": sandbox.tables()}
 
     def execute_discriminant_test(self, init_db, insertion_user, select_stmts):
         """
-        Using a new fresh user, creates a set of tables (creation) and inserts some data: the base INSERT sentences
-        and also the INSERT sentences from the user. Then, executes a correct and wrong SELECT statements, returning
-        both results in a dictionary
-        :param init_db: (str, str) Pair of statements (create, insert) to create the tables and inserting
-                                   initial data into tables from the program definition
+        Inserts the data of the user and executes a correct and an incorrect SELECT statement
         :param insertion_user: (str) Statements to insert data into tables from the user submission
-        :param select_stmts: (str, str) Pair (correct, incorrect) SQL statements to run in the DB. The first one
-                                        should return correct results, and the second one incorrect results
-        :return: {"result_correct": result, "result_wrong": result}. 'result' is a dictionary representing the
-                 statement result of a query (in this case, select_correct and select_incorrect)
-                 In case of error, throws a ExecutorException
+        :param select_stmts: (str, str) Pair (correct, incorrect) of SELECT statements
+        :return: {"result_correct": result, "result_incorrect": result} results of both statements
         """
-        creation, insertion_base = init_db
         select_correct, select_incorrect = select_stmts
-        conn, gestor, result_correct, result_incorrect, user = None, None, None, None, None
-        state = OracleStatusCode.GET_ADMIN_CONNECTION
-        try:
-            gestor = self.connection_pool.acquire()
-
-            state = OracleStatusCode.CREATE_USER
-            user, passwd = self.create_user(gestor)
-
-            state = OracleStatusCode.GET_USER_CONNECTION
-            conn = self.create_connection(user, passwd)
-
-            conn.call_timeout = int(os.environ["ORACLE_STMT_TIMEOUT_MS"])
-            state = OracleStatusCode.EXECUTE_CREATE
-            execute_sql_script(conn, creation)
-
-            state = OracleStatusCode.EXECUTE_INSERT
-            execute_insert_all(insertion_base, conn)
-
-            state = OracleStatusCode.EXECUTE_USER_CODE
-            execute_sql_script(conn, insertion_user)
-
-            state = OracleStatusCode.EXECUTE_DISCRIMINANT_SELECT
-            result_correct = execute_select_statement(conn, select_correct)
-
-            state = OracleStatusCode.EXECUTE_DISCRIMINANT_SELECT
-            result_incorrect = execute_select_statement(conn, select_incorrect)
-
-            state = OracleStatusCode.CLOSE_USER_CONNECTION
-            conn.close()
-            conn = None
-
-            state = OracleStatusCode.DROP_USER
-            self.drop_user(user, gestor)
-            user = None
-
-            state = OracleStatusCode.RELEASE_ADMIN_CONNECTION
-            self.connection_pool.release(gestor)
-            gestor = None
-            return {"result_correct": result_correct, "result_incorrect": result_incorrect}
-        except oracledb.DatabaseError as excp:
-            error_msg = str(excp)
-            logger.info(
-                "Error when testing DISCRIMINANT problem: %s - %s - %s - %s - %s",
-                state,
-                excp,
-                insertion_user,
-                select_correct,
-                select_incorrect,
-            )
-            if is_tle_exception(error_msg):
-                # Time limit exceeded
-                raise ExecutorException(
-                    OracleStatusCode.TLE_USER_CODE,
-                    error_msg,
-                    (insertion_user, select_correct, select_incorrect),
-                ) from excp
-            # Only extracts the position in the error is found in the user code
-            pos = None
-            if state == OracleStatusCode.EXECUTE_USER_CODE:
-                pos = line_col_from_offset(insertion_user, offset_from_oracle_exception(excp))
-            raise ExecutorException(state, error_msg, insertion_user, pos) from excp
-        finally:
-            if conn:
-                conn.close()
-            if user:
-                try:
-                    # Sometimes when TLE, the connections can be closed but the user cannot be dropped because
-                    # "is currently connected". This looks like a bug or undocumented behavior of cx_Oracle
-                    # These users must be removed manually later
-                    self.drop_user(user, gestor)
-                except oracledb.DatabaseError as drop_except:  # pragma: no cover
-                    logger.error("Unable to drop user %s, REMOVE IT MANUALLY (%s)", user, drop_except)
-            if gestor:
-                self.connection_pool.release(gestor)
+        with self._sandbox(init_db, insertion_user) as sandbox:
+            sandbox.statement = insertion_user
+            execute_sql_script(sandbox.conn, insertion_user)
+            sandbox.state = OracleStatusCode.EXECUTE_DISCRIMINANT_SELECT
+            return {
+                "result_correct": execute_select_statement(sandbox.conn, select_correct),
+                "result_incorrect": execute_select_statement(sandbox.conn, select_incorrect),
+            }

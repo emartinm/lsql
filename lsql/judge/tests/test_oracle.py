@@ -57,13 +57,6 @@ class OracleTest(TestCase):
             function()
         self.assertEqual(ctx.exception.error_code, status_code)
 
-    def test_version(self):
-        """Test for get_version()"""
-        oracle = OracleExecutor.get()
-        parts = oracle.get_version().split()
-        self.assertEqual(parts[0], "Oracle")
-        self.assertTrue(int(parts[1].split(".")[0]) >= 11)
-
     def test_connection_errors(self):
         """If Oracle does not answer, get() fails in a limited time and the next call tries again"""
         oracle = OracleExecutor.get()
