@@ -323,6 +323,10 @@ def build_dsn_tns():
     )
 
 
+# Seconds after which the user of an execution is considered abandoned, much longer than any execution
+DANGLING_USER_AGE = 10 * 60
+
+
 def gestor_timeout_ms():
     """Maximum time to obtain a connection of the admin user, and for each of its operations"""
     return int(os.environ["ORACLE_GESTOR_POOL_TIMEOUT_MS"])
@@ -381,13 +385,9 @@ class OracleExecutor:
                                 FROM   gv$session s
                                        JOIN gv$process p ON p.addr = s.paddr AND p.inst_id = s.inst_id
                                 WHERE  s.username = :username"""
-    __DANGLING_USERS = """SELECT USERNAME, CREATED
-                          FROM all_users
-                          WHERE USERNAME LIKE 'LSQ_%' AND (SYSDATE-CREATED)*24*60*60 > :age_seconds
-                          ORDER BY CREATED ASC"""
-    __NUM_DANGLING_USERS = """SELECT COUNT(USERNAME)
-                              FROM all_users
-                              WHERE USERNAME LIKE 'LSQ_%' AND (SYSDATE-CREATED)*24*60*60 > :age_seconds"""
+    __DANGLING_CONDITION = "USERNAME LIKE 'LSQL\\_%' ESCAPE '\\' AND (SYSDATE-CREATED)*24*60*60 > :age_seconds"
+    __DANGLING_USERS = f"SELECT USERNAME, CREATED FROM all_users WHERE {__DANGLING_CONDITION}"  # nosec B608
+    __NUM_DANGLING_USERS = f"SELECT COUNT(USERNAME) FROM all_users WHERE {__DANGLING_CONDITION}"  # nosec B608
     __KILL_SESSION = """ALTER SYSTEM KILL SESSION '{},{}'"""
     __DB = None
     # gunicorn runs several threads per process: only one of them may create the pool
@@ -444,6 +444,7 @@ class OracleExecutor:
             int(os.environ["ORACLE_MAX_GESTOR_CONNECTIONS"]),
             int(os.environ["ORACLE_GESTOR_POOL_TIMEOUT_MS"]),
         )
+        self._clean_in_background()  # Users of executions that were interrupted
 
     def _ensure_role_exists(self):
         """
@@ -489,6 +490,10 @@ class OracleExecutor:
             cursor.execute(grant_script)
         return user_name, user_passwd
 
+    def _clean_in_background(self):
+        """Removes the abandoned users in another thread, to not delay the submissions"""
+        threading.Thread(target=self.remove_dangling_users, args=[DANGLING_USER_AGE], daemon=True).start()
+
     def remove_dangling_users(self, age_seconds=60):
         """
         Removes all the LSQL_* users created more than 'age_seconds' ago
@@ -498,16 +503,17 @@ class OracleExecutor:
         try:
             with self.connection_pool.acquire() as gestor, gestor.cursor() as cursor:
                 cursor.execute(self.__DANGLING_USERS, age_seconds=age_seconds)
-                users = cursor.fetchall()
-                for user in users:
-                    logger.info("Removing dangling user %s created at %s", user[0], user[1])
-                    cursor.execute(self.__USER_CONNECTIONS, username=user[0])
-                    connections = cursor.fetchall()
-                    # Kills all the possible connections of username
-                    for connection in connections:  # pragma: no cover
-                        cursor.execute(self.__KILL_SESSION.format(connection[0], connection[1]))
-                    self.drop_user(user[0], gestor)
-        except oracledb.DatabaseError as excp:  # pragma: no cover
+                for user, created in cursor.fetchall():
+                    logger.info("Removing dangling user %s created at %s", user, created)
+                    try:
+                        cursor.execute(self.__USER_CONNECTIONS, username=user)
+                        for sid, serial, _ in cursor.fetchall():
+                            cursor.execute(self.__KILL_SESSION.format(sid, serial))
+                        self.drop_user(user, gestor)
+                    except oracledb.DatabaseError as excp:
+                        # For example, if another process has already removed it
+                        logger.error("Unable to remove dangling user %s. Reason: %s", user, excp)
+        except oracledb.Error as excp:  # pragma: no cover
             logger.error("Unable to remove dangling users. Reason: %s", excp)
 
     def get_number_dangling_users(self, age_seconds=60):
@@ -556,9 +562,11 @@ class OracleExecutor:
         finally:
             try:
                 self.drop_user(user, gestor)
-            except oracledb.Error as excp:  # pragma: no cover
-                # Sometimes Oracle considers that the user is still connected after a TLE
-                logger.error("Unable to drop user %s, REMOVE IT MANUALLY (%s)", user, excp)
+            except oracledb.Error as excp:
+                # Sometimes Oracle considers that the user is still connected after a TLE. It will be removed in a later
+                # cleaning, when it is old enough. Now removes the previous ones, so they do not accumulate
+                logger.warning("Unable to drop user %s, it will be removed later (%s)", user, excp)
+                self._clean_in_background()
 
     @contextmanager
     def _sandbox(self, init_db, code=None):

@@ -6,6 +6,7 @@ Unit tests for the connection and execution of statements using the Oracle DB
 
 import os
 import socket
+import threading
 import time
 from unittest.mock import patch
 
@@ -798,19 +799,43 @@ END;"""
         self.assertEqual(verdict, VerdictCode.AC)
 
     def test_dangling_users(self):
-        """Removes a manually created dangling user with an open connection"""
+        """Removes manually created dangling users with an open connection, even if one of them cannot be removed"""
         oracle = OracleExecutor.get()
-        gestor = oracle.connection_pool.acquire()
-        user, passwd = oracle.create_user(gestor)
-        oracle.create_connection(user, passwd)
-        oracle.connection_pool.release(gestor)
+        with oracle.connection_pool.acquire() as gestor:
+            users = [oracle.create_user(gestor) for _ in range(3)]
+        connections = [oracle.create_connection(user, passwd) for user, passwd in users]
         time.sleep(2)
+        self.assertGreaterEqual(oracle.get_number_dangling_users(age_seconds=1), 3)
 
-        before = oracle.get_number_dangling_users(age_seconds=1)
-        self.assertGreater(before, 0)  # There is a user created more than 1 second ago
+        failed = users[0][0].upper()
+        original_drop = oracle.drop_user
+
+        def drop_user(user, gestor):
+            if user == failed:
+                raise oracledb.DatabaseError("Simulated error")
+            original_drop(user, gestor)
+
+        with patch.object(oracle, "drop_user", drop_user):
+            oracle.remove_dangling_users(age_seconds=1)
+        self.assertEqual(oracle.get_number_dangling_users(age_seconds=1), 1)
         oracle.remove_dangling_users(age_seconds=1)
-        after = oracle.get_number_dangling_users(age_seconds=1)
-        self.assertGreater(before, after)  # There are less dangling users (we cannot assure all have dissapear )
+        self.assertEqual(oracle.get_number_dangling_users(age_seconds=1), 0)
+        for connection in connections:
+            with self.assertRaises(oracledb.Error):  # The session was killed
+                connection.ping()
+
+    def test_drop_user_error(self):
+        """If the temporary user cannot be dropped, the result is valid and the abandoned users are cleaned"""
+        oracle = OracleExecutor.get()
+        cleaned = threading.Event()
+        with (
+            patch.object(oracle, "drop_user", side_effect=oracledb.DatabaseError("Simulated error")),
+            patch.object(oracle, "remove_dangling_users", side_effect=lambda _: cleaned.set()),
+        ):
+            result = oracle.execute_select_test(("", ""), "SELECT 1 AS n FROM dual")
+            self.assertTrue(cleaned.wait(5))
+        self.assertEqual(result["result"]["rows"], [[1]])
+        oracle.remove_dangling_users(age_seconds=-1)
 
     def test_user_quota(self):
         """A submission cannot fill the disk of Oracle"""
