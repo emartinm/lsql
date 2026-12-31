@@ -3,7 +3,7 @@ bandit==1.9.4
 beautifulsoup4==4.15.0
 certifi==2026.11.20
 cffi==2.1.1
-coverage==7.18.0
+coverage==7.18.1
 cryptography==51.0.1
 defusedxml==0.7.1
 Django==6.1.4
@@ -25,8 +25,8 @@ psycopg-binary==3.3.11
 psycopg-pool==3.3.4
 pycparser==3.12
 pyexcel-ezodf==0.3.4
-pyexcel-io==0.6.8
-pyexcel-ods3==0.6.1
+pyexcel-io==0.6.11
+pyexcel-ods3==0.6.3
 Pygments==2.21.1
 pytz==2026.6
 PyYAML==6.0.5
